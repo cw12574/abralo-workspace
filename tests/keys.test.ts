@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { execFile } from 'node:child_process';
@@ -62,6 +64,18 @@ function fixture(upstreamCa: string) {
   return { store, owner, keys, tool, asked };
 }
 
+// Python's requests is a real-world client worth checking, but not every machine has it.
+const pythonCmd = ['python3', 'python'].find((p) => {
+  try {
+    require('node:child_process').execFileSync(p, ['-c', 'import requests'], { stdio: 'ignore', timeout: 20000 });
+    return true;
+  } catch {
+    return false;
+  }
+});
+// Node's fetch, configured only by the environment: the client every machine has.
+const nodeFetch = (url: string, init: string) =>
+  `fetch(${JSON.stringify(url)}.replace("KEY", process.env.EXAMPLE_API_KEY), ${init}).then(async (r) => { if (!r.ok) throw new Error("HTTP " + r.status); console.log(await r.text()); })`;
 const run = (cmd: string, args: string[], env: Record<string, string>) =>
   new Promise<string>((ok, bad) =>
     execFile(cmd, args, { env: { ...process.env, ...env, NO_PROXY: '', no_proxy: '' }, timeout: 30000 }, (e, out, err) =>
@@ -97,14 +111,22 @@ it('asks for a key in a card, and lets real tools use it without the agent ever 
   expect(await f.tool({ action: 'request', service: 'example', hosts: ['localhost'], env: ['EXAMPLE_API_KEY'] })).toMatchObject({ ready: true });
 
   const url = `https://localhost:${target.port}`;
-  // Python requests, configured only by the environment, sends the placeholder; the site gets the key.
-  await run('python', ['-c', `import os,requests;requests.post("${url}/py?key="+os.environ["EXAMPLE_API_KEY"],headers={"Authorization":"Bearer "+os.environ["EXAMPLE_API_KEY"]},json={"key":os.environ["EXAMPLE_API_KEY"]}).raise_for_status();print("ok")`], env);
+  // The agent's tool sends the placeholder in a header, the address and the body; the site gets the key.
+  await run(process.execPath, ['-e', nodeFetch(`${url}/js?key=KEY`, '{method:"POST",headers:{authorization:"Bearer "+process.env.EXAMPLE_API_KEY,"content-type":"application/json"},body:JSON.stringify({key:process.env.EXAMPLE_API_KEY})}')], env);
+  const js = target.seen.find((s) => s.url?.startsWith('/js'))!;
+  expect(js.auth).toBe('Bearer sk_live_REAL_SECRET_123');
+  expect(js.url).toBe('/js?key=sk_live_REAL_SECRET_123');
+  expect(JSON.parse(js.body!)).toEqual({ key: 'sk_live_REAL_SECRET_123' });
+  // Python requests works the same way, where it is installed.
+  if (pythonCmd) {
+    await run(pythonCmd, ['-c', `import os,requests;requests.post("${url}/py?key="+os.environ["EXAMPLE_API_KEY"],headers={"Authorization":"Bearer "+os.environ["EXAMPLE_API_KEY"]},json={"key":os.environ["EXAMPLE_API_KEY"]}).raise_for_status();print("ok")`], env);
+    const py = target.seen.find((s) => s.url?.startsWith('/py'))!;
+    expect(py.auth).toBe('Bearer sk_live_REAL_SECRET_123');
+    expect(py.url).toBe('/py?key=sk_live_REAL_SECRET_123');
+    expect(JSON.parse(py.body!)).toEqual({ key: 'sk_live_REAL_SECRET_123' });
+  }
   // Node's own fetch, and Basic sign-in ("user:key"), work the same way.
   await run(process.execPath, ['-e', `fetch("${url}/node",{headers:{authorization:"Basic "+Buffer.from("me:"+process.env.EXAMPLE_API_KEY).toString("base64")}}).then(r=>r.text()).then(console.log)`], env);
-  const py = target.seen.find((s) => s.url?.startsWith('/py'))!;
-  expect(py.auth).toBe('Bearer sk_live_REAL_SECRET_123');
-  expect(py.url).toBe('/py?key=sk_live_REAL_SECRET_123');
-  expect(JSON.parse(py.body!)).toEqual({ key: 'sk_live_REAL_SECRET_123' });
   const node = target.seen.find((s) => s.url === '/node')!;
   expect(Buffer.from(node.auth!.slice(6), 'base64').toString()).toBe('me:sk_live_REAL_SECRET_123');
   expect(f.keys.list(f.owner.id)[0].lastUsedAt).toBeTruthy();
@@ -120,9 +142,10 @@ it('never sends the key to any other site, and refuses tools without the proxy p
   // so the other site only ever sees the placeholder.
   const siteCa = join(mkdtempSync(join(tmpdir(), 'ca-')), 'ca.pem');
   writeFileSync(siteCa, target.ca);
-  await run('python', ['-c', `import os,requests;requests.get("https://localhost:${target.port}/elsewhere",headers={"Authorization":os.environ["EXAMPLE_API_KEY"]},verify=os.environ["TEST_SITE_CA"]).raise_for_status();print("ok")`], {
+  // Trusting only the site's own certificate proves the proxy did not decrypt this request.
+  await run(process.execPath, ['-e', nodeFetch(`https://localhost:${target.port}/elsewhere`, '{headers:{authorization:process.env.EXAMPLE_API_KEY}}')], {
     ...env,
-    TEST_SITE_CA: siteCa,
+    NODE_EXTRA_CA_CERTS: siteCa,
   });
   // It arrived, end to end encrypted with the site's own certificate, carrying only the placeholder.
   expect(target.seen.find((s) => s.url === '/elsewhere')?.auth).toBe(env.EXAMPLE_API_KEY);
@@ -130,8 +153,9 @@ it('never sends the key to any other site, and refuses tools without the proxy p
   // Without the proxy password, nothing goes through.
   const wrong = env.HTTPS_PROXY.replace(/abralo:[^@]+@/, 'abralo:wrong@');
   await expect(
-    run('python', ['-c', `import requests;requests.get("https://localhost:${target.port}/x")`], { ...env, HTTPS_PROXY: wrong, https_proxy: wrong }),
-  ).rejects.toThrow(/407|Proxy/);
+    run(process.execPath, ['-e', nodeFetch(`https://localhost:${target.port}/x`, '{}')], { ...env, HTTPS_PROXY: wrong, https_proxy: wrong }),
+  ).rejects.toThrow();
+  expect(target.seen.some((s) => s.url === '/x')).toBe(false);
   // Removing the key stops it working at once.
   await f.keys.remove(f.owner.id, f.keys.list(f.owner.id)[0].id);
   expect(await f.keys.envFor(f.owner.id)).toEqual({});
