@@ -48,6 +48,7 @@ export function AgentNavigationRow({
   avatar,
   onIntent,
   onIntentEnd,
+  onMenu,
   reorderDescriptionId,
 }: {
   employee: any;
@@ -57,6 +58,7 @@ export function AgentNavigationRow({
   avatar: React.ReactNode;
   onIntent?: () => void;
   onIntentEnd?: () => void;
+  onMenu?: (row: HTMLElement, x: number, y: number) => void;
   reorderDescriptionId?: string;
 }) {
   const descriptionId = useId();
@@ -74,7 +76,23 @@ export function AgentNavigationRow({
         aria-describedby={[descriptionId, reorderDescriptionId].filter(Boolean).join(' ')}
         aria-keyshortcuts={reorderDescriptionId ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         aria-current={selected ? 'page' : undefined}
+        aria-haspopup={onMenu ? 'menu' : undefined}
         onClick={onClick}
+        onContextMenu={
+          onMenu &&
+          ((event) => {
+            event.preventDefault();
+            const row = event.currentTarget;
+            // The Menu key, Shift+F10 and a long press open beside the row.
+            const besideRow = event.button !== 2;
+            const box = row.getBoundingClientRect();
+            onMenu(
+              row,
+              besideRow ? box.left + 40 : event.clientX,
+              besideRow ? box.bottom : event.clientY,
+            );
+          })
+        }
         onMouseEnter={onIntent}
         onFocus={onIntent}
         onBlur={onIntentEnd}
@@ -83,6 +101,11 @@ export function AgentNavigationRow({
           {avatar}
         </span>
         <span className="employee-name">{employee.name}</span>
+        {employee.remote && (
+          <span className="member-kind" title={`Runs on ${employee.remote.owner}'s computer`}>
+            {employee.remote.owner}'s
+          </span>
+        )}
         <span className="agent-unread-slot" aria-hidden="true">
           {unread && <span className="unread-dot" />}
         </span>

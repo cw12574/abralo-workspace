@@ -34,3 +34,12 @@ it('still reports a check that produced no status', async () => {
   expect(info.authenticated).toBeNull();
   expect(info.detail).toMatch(/Could not check Claude Code/);
 });
+
+it('asks for sign-in when a task runs while signed out', async () => {
+  outcome = { code: 1, stdout: JSON.stringify({ loggedIn: false, authMethod: 'none' }) };
+  const run = new ClaudeAdapter(fakeBinary).run({
+    id: 'r', employee: { cwd: '', model: '', permissionMode: 'ask', instructions: '' }, prompt: 'hi',
+    attachments: [], signal: new AbortController().signal, emit() {}, decide: async () => ({ allow: false }),
+  } as any);
+  await expect(run).rejects.toThrow('Claude Code needs sign-in');
+});

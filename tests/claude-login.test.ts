@@ -15,7 +15,7 @@ vi.mock('../packages/host/src/index.js', async (original) => ({
     child.stderr = new EventEmitter();
     child.stdin = { writable: true, write: () => true };
     launched.push(child);
-    setTimeout(() => child.stdout.emit('data', Buffer.from('Open https://claude.ai/oauth/authorize?n=' + child.pid + '\n')), 20);
+    setTimeout(() => child.stdout.emit('data', Buffer.from(`If the browser didn't open, visit: https://claude.ai/oauth/authorize?n=${child.pid}\x07\n`)), 20);
     return child;
   },
   killTree: async (pid: number) => {
@@ -39,7 +39,9 @@ it('starts a fresh Claude sign-in on every click and stops the abandoned one', a
   const headers = { host: '127.0.0.1', cookie: 'workspace=' + store.newSession(owner.id), 'x-workspace-request': '1' };
   try {
     const first = (await app.inject({ method: 'POST', url: '/api/providers/claude/login', headers, payload: {} })).json();
-    expect(first.authUrl).toContain('n=1000');
+    expect(first.authUrl).toBe('https://claude.ai/oauth/authorize?n=1000');
+    // The CLI opens the browser, so the page must not open a second tab.
+    expect(first.opensBrowser).toBe(true);
     const second = (await app.inject({ method: 'POST', url: '/api/providers/claude/login', headers, payload: {} })).json();
     expect(second.authUrl).toContain('n=1001');
     expect(launched).toHaveLength(2);

@@ -27,6 +27,43 @@ describe('CodexAdapter session reuse', () => {
     expect(await adapter.steer('missing-run', 'No live turn.')).toBe(false);
   });
 
+  it('sends questions back to the conversation instead of showing a separate form', async () => {
+    const adapter = new CodexAdapter();
+    const responses: any[] = [];
+    let decided = false;
+    adapter.start = async () => {};
+    (adapter as any).respond = (id: any, result: any) => responses.push({ id, result });
+    adapter.request = async (method: string) => {
+      if (method === 'account/read') return { account: { type: 'chatgpt' } };
+      if (method === 'thread/start') return { thread: { id: 'thread-q' } };
+      if (method === 'turn/start') {
+        queueMicrotask(() => {
+          adapter.events.emit('message', {
+            id: 7,
+            method: 'item/tool/requestUserInput',
+            params: { threadId: 'thread-q', questions: [{ id: 'channel', question: 'Which channel?' }] },
+          });
+          setTimeout(() =>
+            adapter.events.emit('message', {
+              method: 'turn/completed',
+              params: { threadId: 'thread-q', turn: { id: 'turn-q', status: 'completed' } },
+            }), 20);
+        });
+        return { turn: { id: 'turn-q' } };
+      }
+      throw new Error(`Unexpected request: ${method}`);
+    };
+    await adapter.run({
+      id: 'run-q',
+      employee: { id: 'e', name: 'Ada', role: '', harness: 'codex', model: '', cwd: '', instructions: '', permissionMode: 'auto' },
+      prompt: 'Plan the launch.', attachments: [], signal: new AbortController().signal, emit: () => {},
+      decide: async () => ((decided = true), { allow: true }),
+    } as any);
+    expect(decided).toBe(false);
+    expect(responses).toHaveLength(1);
+    expect(responses[0].result.answers.channel.answers[0]).toMatch(/Ask this in your reply/);
+  });
+
   it('approves only the authenticated first-party workspace MCP surface under Full access', async () => {
     const adapter = new CodexAdapter();
     let startParams: any;

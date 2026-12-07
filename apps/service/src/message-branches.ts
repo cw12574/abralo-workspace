@@ -260,6 +260,12 @@ export class MessageBranches {
           );
           if (changed.changes) declined.push(action.id);
         }
+      // Saved requests belong to the version that made them.
+      if (runIds.length)
+        s.run(
+          `UPDATE decisions SET state='cancelled' WHERE state='pending' AND json_extract(data,'$.requestKey') IS NOT NULL AND run_id IN (${placeholders(runIds)})`,
+          ...runIds,
+        );
       if (laterIds.length)
         s.run(
           `UPDATE outbox SET status='cancelled' WHERE message_id IN (${placeholders(laterIds)}) AND status IN ('pending','new','interrupted')`,

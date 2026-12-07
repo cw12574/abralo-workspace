@@ -199,7 +199,9 @@ try {
   await expect(page.getByRole('heading', { name: 'What good shall we do this day?', exact: true })).toBeVisible();
   await expect(page.locator('.briefing-roster')).toHaveCount(0);
   await expect(page.locator('.conversation-header, .briefing-footer')).toHaveCount(0);
-  await expect(page.locator('.chief-call button')).toHaveCount(2);
+  // Let's talk, Type instead and the quiet Past briefings link.
+  await expect(page.locator('.chief-call button')).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Past briefings', exact: true })).toBeVisible();
   await screenshots('home');
   await page.getByRole('button', { name: /Let.s talk/ }).click();
   expect(await page.evaluate(() => (window as any).__connections)).toBe(0);
@@ -297,6 +299,7 @@ try {
   await expect(page.getByRole('button', { name: 'End conversation' })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Take questions' })).toHaveCount(0);
   await expect(page.locator('.chief-call button')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Past briefings', exact: true })).toHaveCount(0);
   await expect(page.getByText('Conversation options')).toHaveCount(0);
   await screenshots('conversation');
   await page.getByRole('button', { name: 'Mute', exact: true }).click();
@@ -324,7 +327,8 @@ try {
   await expect(page.locator('.briefing-recap')).toContainText('Do not publish');
   await expect(page.getByRole('button', { name: /Go ahead/ })).toHaveCount(0);
   await expect(page.locator('.chief-call textarea')).toHaveCount(0);
-  await expect(page.locator('.chief-call button')).toHaveCount(1);
+  await expect(page.locator('.chief-call button')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Past briefings', exact: true })).toBeVisible();
   await screenshots('complete');
   const b = supervisor.briefings!.get(supervisor.briefings!.list(owner.id)[0].id, owner.id);
   expect(b.hostId).toBe(employees[0].id);
@@ -439,8 +443,8 @@ try {
   const latest = supervisor.briefings!.get(hiredMeeting.id, owner.id);
   expect(latest.executedActions).toHaveLength(2);
   await page.reload();
-  await page.locator('.employee-row').filter({ hasText: 'Chief of Staff' }).click();
-  await page.getByRole('button', { name: 'Morning briefings', exact: true }).click();
+  await page.getByRole('button', { name: 'Morning briefing', exact: true }).click();
+  await page.getByRole('button', { name: 'Past briefings', exact: true }).click();
   await page
     .getByRole('button', { name: /Resume/ })
     .first()
@@ -625,16 +629,16 @@ try {
   await page.setViewportSize({ width: 390, height: 780 });
   await page.getByRole('button', { name: 'Open workspace navigation' }).click();
   await expect(page.getByText('Previous briefings', { exact: true })).toHaveCount(0);
-  await page.locator('.employee-row').filter({ hasText: 'Chief of Staff' }).click();
-  await page.getByRole('button', { name: 'Morning briefings', exact: true }).click();
+  await page.getByRole('button', { name: 'Morning briefing', exact: true }).click();
+  await page.getByRole('button', { name: 'Past briefings', exact: true }).click();
   await page.getByRole('button', { name: /View recap/ }).first().click();
   await expect(page.locator('.sidebar')).not.toHaveClass(/open/);
   await expect(page.locator('.briefing-recap')).toContainText('customer research');
   const olderTeam = supervisor.briefings!.create(owner.id, [employees[1].id]);
   supervisor.briefings!.saveBrief(olderTeam.id, owner.id, 'Earlier team briefing retained for review.');
   await page.getByRole('button', { name: 'Open workspace navigation' }).click();
-  await page.locator('.employee-row').filter({ hasText: 'Chief of Staff' }).click();
-  await page.getByRole('button', { name: 'Morning briefings', exact: true }).click();
+  await page.getByRole('button', { name: 'Morning briefing', exact: true }).click();
+  await page.getByRole('button', { name: 'Past briefings', exact: true }).click();
   await screenshots('history');
   await page.getByRole('button', { name: /Resume conversation/ }).first().click();
   await expect(page.getByLabel('Your briefing')).toHaveValue('Earlier team briefing retained for review.');

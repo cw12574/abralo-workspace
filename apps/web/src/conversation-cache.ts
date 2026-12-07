@@ -722,8 +722,10 @@ function reduceEvent(
     [
       'message.created',
       'message.finished',
+      'conversation.branched',
       'decision.created',
       'decision.resolved',
+      'decision.updated',
       'artifact.created',
     ].includes(event.type)
   )

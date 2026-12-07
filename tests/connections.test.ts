@@ -345,6 +345,109 @@ describe('connection setup and recovery', () => {
     }
   });
 
+  it('refreshes a rejected sign-in quietly and carries on', async () => {
+    const { broker, id, employee, user, provider, s } = fixture();
+    const { UnauthorizedError } = await import('@modelcontextprotocol/sdk/client/auth.js');
+    provider.mockRejectedValueOnce(new UnauthorizedError());
+    const fresh = vi.fn(async () => ({ content: [{ type: 'text', text: 'after refresh' }] }));
+    vi.spyOn(broker, 'ensure').mockImplementation(async () => {
+      broker.clients.set(id, { callTool: fresh, close: async () => {} } as any);
+      return { state: 'ready' } as any;
+    });
+    // A write is safe to retry: the provider refused it before running anything.
+    expect(await broker.call(id, employee.id, user.id, 'write', {})).toMatchObject({
+      content: [{ text: 'after refresh' }],
+    });
+    expect(fresh).toHaveBeenCalledTimes(1);
+    expect(s.one('SELECT state FROM connections WHERE id=?', id).state).toBe('ready');
+  });
+
+  it('asks once to sign in again, keeps every waiting task and resumes them after sign-in', async () => {
+    const { broker, id, employee, user, provider, s } = fixture();
+    const vault = await broker.storage();
+    vault.set(id, { tokens: { access_token: 'old', token_type: 'bearer' }, client: { client_id: 'abralo' } });
+    provider.mockRejectedValue(new Error('HTTP 401 Unauthorized'));
+    const ensure = vi.spyOn(broker, 'ensure').mockImplementation(async () => ({ url: 'https://provider.example/authorize' }) as any);
+    const waiting = (n: number) => ({ employeeId: employee.id, conversationId: employee.dmId, requestMessageId: 'm' + n, runId: 'r' + n });
+    await expect(broker.call(id, employee.id, user.id, 'read', {}, waiting(1))).rejects.toThrow(/sign-in has expired.*resumes automatically/);
+    broker.clients.set(id, { callTool: provider, close: async () => {} } as any);
+    await expect(broker.call(id, employee.id, user.id, 'write', {}, waiting(2))).rejects.toThrow(/Sign in again card/);
+    // The second task joins the wait without sending anything to the provider.
+    expect(provider).toHaveBeenCalledTimes(1);
+    const c = s.one('SELECT * FROM connections WHERE id=?', id);
+    expect(c.state).toBe('awaiting_authorization');
+    const data = JSON.parse(c.data);
+    expect(data).toMatchObject({ expired: 'sign-in', conversationId: employee.dmId, employeeName: 'Agent' });
+    expect(data.waiting.map((w: any) => w.runId)).toEqual(['r1', 'r2']);
+    // One card for the account, and the rejected token is gone; the app registration stays.
+    expect(s.all("SELECT id FROM connections WHERE state='awaiting_authorization'")).toHaveLength(1);
+    expect(vault.get(id).tokens).toBeUndefined();
+    expect(vault.get(id).client).toEqual({ client_id: 'abralo' });
+    const resume = vi.spyOn(broker, 'resumeWaitingTask').mockResolvedValue(undefined);
+    await broker.resumeAfterSignIn(s.one('SELECT * FROM connections WHERE id=?', id));
+    expect(resume.mock.calls.map((call) => call[1]?.runId)).toEqual(['r1', 'r2']);
+    expect(resume.mock.calls[0][1]?.continuation).toMatch(/signed in again/);
+    expect(JSON.parse(s.one('SELECT data FROM connections WHERE id=?', id).data).expired).toBeUndefined();
+    ensure.mockRestore();
+  });
+
+  it('asks for a new key when a provider rejects the saved API key', async () => {
+    const { broker, id, employee, user, provider, s } = fixture();
+    const vault = await broker.storage();
+    vault.set(id, { apiKey: 'sk-old' });
+    provider.mockRejectedValue(new Error('401 Unauthorized'));
+    vi.spyOn(broker, 'ensure').mockImplementation(async () => ({ requiresApiKey: true }) as any);
+    await expect(broker.call(id, employee.id, user.id, 'read', {})).rejects.toThrow(/rejected its saved API key/);
+    expect(JSON.parse(s.one('SELECT data FROM connections WHERE id=?', id).data).expired).toBe('key');
+    expect(vault.get(id).apiKey).toBeUndefined();
+  });
+
+  it('lets the human decline a request: the agent carries on and does not ask again in that task', async () => {
+    const { s, broker, run, user } = fixture();
+    s.run('DELETE FROM grants');
+    s.run('DELETE FROM connections');
+    const first = broker.request(run, 'railway', 'read');
+    const id = first.requestId;
+    expect(s.one('SELECT state FROM connections WHERE id=?', id).state).toBe('awaiting_authorization');
+    const resume = vi.spyOn(broker, 'resumeWaitingTask').mockResolvedValue(undefined);
+    await broker.decline(id, user.id);
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(resume.mock.calls[0][1]?.continuation).toMatch(/declined connecting .* for now.*Do not ask for it again in this task/);
+    // Asking again in the same task is answered straight away, with no new card.
+    expect(broker.request(run, 'railway', 'read')).toMatchObject({ status: 'declined_by_human' });
+    expect(s.all('SELECT id FROM connections')).toHaveLength(1);
+    // A later task may ask again, which brings the card back.
+    const later = { ...run, id: uid(), message_id: String(uid()) };
+    expect(broker.request(later, 'railway', 'read').requestId).toBe(id);
+    expect(JSON.parse(s.one('SELECT data FROM connections WHERE id=?', id).data).declined).toBeUndefined();
+  });
+
+  it('blocks a service for every employee until the human allows it again', async () => {
+    const { s, broker, run, user } = fixture();
+    s.run('DELETE FROM grants');
+    s.run('DELETE FROM connections');
+    const { requestId } = broker.request(run, 'railway', 'read');
+    vi.spyOn(broker, 'resumeWaitingTask').mockResolvedValue(undefined);
+    await broker.decline(requestId, user.id, true);
+    expect(broker.blocked(user.id).map((b) => b.service)).toEqual(['railway']);
+    const other = { ...run, id: uid(), message_id: String(uid()), employee_id: uid() };
+    expect(broker.request(other, 'railway', 'write')).toMatchObject({ status: 'blocked_by_human' });
+    broker.unblock(user.id, 'railway');
+    expect(broker.request(other, 'railway', 'write').status).not.toBe('blocked_by_human');
+  });
+
+  it('undo brings a declined card back and lifts its block', async () => {
+    const { s, broker, run, user } = fixture();
+    s.run('DELETE FROM grants');
+    s.run('DELETE FROM connections');
+    const { requestId } = broker.request(run, 'railway', 'read');
+    vi.spyOn(broker, 'resumeWaitingTask').mockResolvedValue(undefined);
+    await broker.decline(requestId, user.id, true);
+    broker.undoDecline(requestId, user.id);
+    expect(JSON.parse(s.one('SELECT data FROM connections WHERE id=?', requestId).data).declined).toBeUndefined();
+    expect(broker.blocked(user.id)).toEqual([]);
+  });
+
   it('recovers a stale read once but never retries a dispatched write', async () => {
     const { broker, id, employee, user, provider } = fixture();
     provider.mockRejectedValueOnce(new Error('Session closed'));

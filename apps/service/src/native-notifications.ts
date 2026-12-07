@@ -20,7 +20,8 @@ export function nativeNotificationsAvailable(s: Store, userId: string): boolean 
     return false;
   // A Windows session belongs to one person. Never put another member's private
   // messages on the current desktop when the workspace has multiple humans.
-  const humans = s.all('SELECT id FROM humans LIMIT 2');
+  // Friends on their own computers (role 'remote') don't share this desktop.
+  const humans = s.all("SELECT id FROM humans WHERE role<>'remote' LIMIT 2");
   if (humans.length !== 1 || humans[0].id !== userId) return false;
   try { helperPath(); return true; } catch { return false; }
 }
@@ -69,8 +70,13 @@ async function ensureRegistered(): Promise<void> {
   await registration;
 }
 
+/** Tests and checks never register Windows notifications, which rewrites the Start menu shortcut. */
+const nativeOff = () => process.env.WORKSPACE_NATIVE_NOTIFICATIONS === 'off' || !!process.env.VITEST;
+
 export async function prepareNativeNotifications(s: Store): Promise<void> {
-  const humans = s.all('SELECT id FROM humans LIMIT 2');
+  if (nativeOff()) return;
+  // Friends on their own computers (role 'remote') don't share this desktop.
+  const humans = s.all("SELECT id FROM humans WHERE role<>'remote' LIMIT 2");
   if (humans.length === 1 && nativeNotificationsAvailable(s, humans[0].id))
     await ensureRegistered();
 }
@@ -80,6 +86,7 @@ export async function sendNativeNotification(
   notification: { title: string; body: string; sound: boolean },
   onFailure?: (error: Error) => void,
 ): Promise<void> {
+  if (nativeOff()) return;
   await ensureRegistered();
   const { WindowsToaster } = require('node-notifier');
   const toaster = new WindowsToaster({ withFallback: false });

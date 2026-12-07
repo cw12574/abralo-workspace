@@ -1,9 +1,13 @@
+import { employeeProvider } from './provider-default.js';
+import { friendToolAllowed } from './friends.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { realpathSync, statSync, copyFileSync, existsSync } from 'node:fs';
 import { join, resolve, relative, isAbsolute, basename, extname, dirname } from 'node:path';
 import { Store, uid, hash, now } from './store.js';
+import { parseFolder, parseRepo } from './workspace-access.js';
+import { routineInput, watchTools, type Routines } from './routines.js';
 import { Supervisor } from './supervisor.js';
 import { ConnectionBroker } from './connections.js';
 import { execFileAsync, ensureDirectory } from '../../../packages/host/src/index.js';
@@ -12,6 +16,7 @@ import { Goals } from './goals.js';
 import { reviewReport } from './goal-review.js';
 import { goalReport } from './goal-runner.js';
 import { Work } from './work.js';
+import { teamProgress } from './team-progress.js';
 import { ComputerUse } from './computer-use.js';
 import { briefingReport } from './briefings.js';
 import { APP_VERSION } from './version.js';
@@ -24,6 +29,7 @@ export async function registerWorkspaceTools(
   goals?: Goals,
   work?: Work,
   computer?: ComputerUse,
+  routines?: Routines,
 ) {
   app.post('/mcp', async (req: any, reply: any) => {
     const bearer = req.headers.authorization?.replace(/^Bearer /, '');
@@ -52,6 +58,36 @@ export async function registerWorkspaceTools(
               text: 'Briefing preparation is read-only. Read your context and return workspace_briefing_report; work starts only after human review.',
             },
           ],
+        },
+      });
+    const quietCheck = s.setting('watch.message.' + run.message_id);
+    if (
+      quietCheck &&
+      req.body?.method === 'tools/call' &&
+      !watchTools.includes(req.body?.params?.name)
+    )
+      return reply.send({
+        jsonrpc: '2.0',
+        id: req.body.id,
+        result: {
+          isError: true,
+          content: [
+            { type: 'text', text: 'Quiet checks can only read. Finish with workspace_watch_report.' },
+          ],
+        },
+      });
+    // A task an agent does for a friend cannot reach your workspace, accounts or desktop.
+    if (
+      s.setting('run.friend.' + run.id) &&
+      req.body?.method === 'tools/call' &&
+      !friendToolAllowed(req.body?.params?.name)
+    )
+      return reply.send({
+        jsonrpc: '2.0',
+        id: req.body.id,
+        result: {
+          isError: true,
+          content: [{ type: 'text', text: "This tool isn't available while you work on a friend's request." }],
         },
       });
     const reviewing = goals?.runner.review.forMessage(run.message_id);
@@ -92,7 +128,7 @@ export async function registerWorkspaceTools(
     if (
       goalSession &&
       req.body?.method === 'tools/call' &&
-      ['workspace_delegate', 'workspace_schedule', 'workspace_goal_create'].includes(
+      ['workspace_delegate', 'workspace_schedule', 'workspace_routine', 'workspace_goal_create'].includes(
         req.body?.params?.name,
       )
     )
@@ -133,7 +169,22 @@ export async function registerWorkspaceTools(
         },
         async (input) => result(goals.runner.review.report(run, input)),
       );
+    if (quietCheck && routines)
+      server.registerTool(
+        'workspace_watch_report',
+        {
+          description:
+            'Record the result of this quiet check, exactly once. value is the short current state, kept for comparison next time. Set notify with a brief message only when the human should hear about it.',
+          inputSchema: {
+            value: z.string().min(1).max(1000),
+            notify: z.boolean(),
+            message: z.string().max(4000).optional(),
+          },
+        },
+        async (input) => result(routines.report(run, input)),
+      );
     computer?.register(server, run, employee);
+    sup.keys?.register(server, run);
     server.registerTool(
       'workspace_maintenance',
       {
@@ -198,6 +249,7 @@ export async function registerWorkspaceTools(
         time: now(),
         url: `/?conversation=${message.conversationId}${message.threadId ? '&thread=' + message.threadId : ''}`,
         detail: message.text,
+        messageId: s.one('SELECT response_id FROM runs WHERE id=?', run.id)?.response_id,
       };
       s.run(
         'INSERT OR REPLACE INTO activities VALUES(?,?,?)',
@@ -211,7 +263,7 @@ export async function registerWorkspaceTools(
       'workspace_request_project_access',
       {
         description:
-          'Request a local directory or GitHub repository only when no working folder is selected in this conversation’s composer. A folder selected there is already authorized and persists for this conversation. Never guess a local path or claim access before approval. Local folders must be existing directories. GitHub clone uses this machine’s configured Git credentials. After a new access grant, continue in a new chat turn because this run started in its previous working folder.',
+          'Request a local directory or GitHub repository that is not already approved for you. Folders selected in the composer and approved folders listed in your instructions are already authorized. Returns immediately: either ready to use, or saved for approval, in which case you are resumed automatically once approved. Ask once per folder or repository; repeats join the same request. Never guess a local path or claim access before approval. Repositories may be given as owner/name.',
         inputSchema: {
           type: z.enum(['directory', 'github_repo']),
           reason: z.string().min(1).max(1000),
@@ -220,98 +272,70 @@ export async function registerWorkspaceTools(
         },
       },
       async ({ type, reason, suggestedPath, suggestedRepo }) => {
-        const selectedDirectory = s.setting('message.workingDirectory.' + run.message_id);
-        if (selectedDirectory)
-          return result({
-            status:
-              'This conversation already has a persistent working folder selected in the composer. It is available for this and future turns; no additional folder-access request is needed.',
-            path: selectedDirectory,
-          });
-        const resolution = await sup.decision(run.id, {
-          kind: 'workspace_access',
-          title: `${employee.name} requests ${type === 'directory' ? 'a local folder' : 'a GitHub repository'}`,
-          detail: {
-            type,
-            employeeId: employee.id,
-            employeeName: employee.name,
-            reason,
-            suggestedPath: type === 'directory' ? suggestedPath : undefined,
-            suggestedRepo: type === 'github_repo' ? suggestedRepo : undefined,
-          },
-        });
-        if (!resolution.allow) return result({ status: 'The human declined workspace access.' });
-        let directory: string;
+        const access = sup.access!;
+        const available = (path: string, label: string) =>
+          result({ status: 'Already available. No approval is needed.', label, path });
+        let target: string | undefined, key: string;
         if (type === 'directory') {
-          if (typeof resolution.path !== 'string' || !resolution.path.trim())
-            return result({ error: 'The human did not provide a local folder path.' });
-          try {
-            directory = realpathSync(resolve(resolution.path.trim()));
-            if (!statSync(directory).isDirectory())
-              return result({ error: 'That path is not a directory.' });
-          } catch {
-            return result({ error: 'That directory is unavailable on this machine.' });
-          }
+          const selected = s.setting('message.workingDirectory.' + run.message_id);
+          if (!suggestedPath && selected) return available(selected, selected);
+          const folder = suggestedPath ? parseFolder(suggestedPath) : undefined;
+          const current = selected || employee.cwd;
+          if (folder && current && existsSync(current) && parseFolder(current).key === folder.key)
+            return available(s.setting('run.folder.' + run.id) || current, folder.path);
+          target = folder?.path;
+          key = folder?.key || 'any';
         } else {
-          if (typeof resolution.repo !== 'string')
-            return result({ error: 'A GitHub repository is required.' });
-          const repo = resolution.repo.trim();
-          const validHttps =
-            /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?\/?$/i.test(repo);
-          const validSsh = /^git@github\.com:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/i.test(
-            repo,
-          );
-          if (!validHttps && !validSsh)
-            return result({
-              error:
-                'Enter a GitHub repository URL such as https://github.com/owner/repo or git@github.com:owner/repo.git.',
-            });
-          const canonical = repo.replace(/\.git\/?$/i, '').toLowerCase();
-          directory = join(s.dir, 'projects', employee.id, hash(canonical).slice(0, 24));
-          if (!existsSync(join(directory, '.git'))) {
-            ensureDirectory(dirname(directory));
-            const temporary = directory + '.clone-' + uid();
-            try {
-              await execFileAsync(
-                'git',
-                ['clone', '--filter=blob:none', '--depth', '1', '--', repo, temporary],
-                { windowsHide: true, timeout: 180000 },
-              );
-              const resolved = realpathSync(temporary);
-              if (
-                !resolved.startsWith(
-                  realpathSync(dirname(directory)) + (process.platform === 'win32' ? '\\' : '/'),
-                )
-              )
-                throw new Error('Clone path escaped the project folder.');
-              const { renameSync } = await import('node:fs');
-              renameSync(temporary, directory);
-            } catch (error: any) {
-              return result({
-                error: `Could not clone that repository: ${String(error.message || error).slice(0, 500)}`,
-              });
-            }
-          }
+          const repo = suggestedRepo ? parseRepo(suggestedRepo) : undefined;
+          if (suggestedRepo && !repo)
+            return result({ error: 'Use owner/name or a github.com address for the repository.' });
+          target = repo?.name;
+          key = repo?.key || 'any';
         }
-        const latest = s.employee(employee.id);
-        if (!latest || !s.canUseEmployee(run.user_id, employee.id))
-          return result({ error: 'Employee access was revoked.' });
-        s.run(
-          'UPDATE employees SET data=? WHERE id=?',
-          JSON.stringify({ ...latest, cwd: directory }),
-          employee.id,
+        const data = { kind: 'workspace_access', actionType: 'workspace_access' };
+        const granted = (grant: any) =>
+          result(
+            sup.usableNow(run.id, data)
+              ? { status: 'Approved and ready to use now, in this task.', label: grant.label, path: grant.path }
+              : {
+                  status:
+                    'Approved. Your sandbox picks this folder up on your next turn, which starts automatically when you end this one. Finish other work, then end your turn.',
+                  label: grant.label,
+                  path: grant.path,
+                },
+          );
+        const existing = access.find(employee.id, type, key);
+        if (existing) {
+          const run_ = s.one(
+            "SELECT id FROM decisions WHERE user_id=? AND state='resolved' AND json_extract(data,'$.requestKey')=? ORDER BY rowid DESC LIMIT 1",
+            run.user_id,
+            'access:' + type + ':' + key,
+          );
+          // Reading the outcome here replaces the automatic wake-up for it.
+          if (run_ && sup.usableNow(run.id, data)) sup.approvalRead(run_.id, run.id);
+          return (s.setting('run.grants.' + run.id, []) as string[]).includes(existing.id)
+            ? available(existing.path, existing.label)
+            : granted(existing);
+        }
+        if (type === 'github_repo' && target) await access.reach(parseRepo(suggestedRepo!)!);
+        const asked = sup.ask(
+          run.id,
+          {
+            ...data,
+            title: `${employee.name} would like to use ${target || (type === 'directory' ? 'a folder' : 'a GitHub repository')}`,
+            detail: { type, target, reason, employeeId: employee.id, employeeName: employee.name },
+          },
+          'access:' + type + ':' + key,
         );
-        s.emit('workspace.changed', null, {}, run.user_id);
-        s.addMessage(
-          run.conversation_id,
-          'system',
-          'Workspace',
-          'system',
-          `${employee.name} can use ${directory} starting with the next run.`,
-        );
+        const outcome =
+          asked.state === 'declined' ? asked : await sup.awaitApproval(asked.id, run.id);
+        if (outcome.state === 'approved') return granted(outcome.result);
+        if (outcome.state === 'declined')
+          return result({ status: 'The human declined. Do not ask again in this task.' });
         return result({
-          status: 'Workspace access granted for the next run.',
-          path: directory,
-          next: 'Ask the human to send the next task in this conversation before working in that folder.',
+          status:
+            'Waiting for approval. The request is saved and does not expire. Do not ask again. Continue any work that does not need it, then end your turn; you will be resumed automatically once it is approved.',
+          requestId: asked.id,
         });
       },
     );
@@ -397,6 +421,16 @@ export async function registerWorkspaceTools(
             }),
         ),
     );
+    if (employee.canDelegate)
+      server.registerTool(
+        'workspace_team_progress',
+        {
+          description:
+            "See how the team is doing without asking the human: each employee's status (working, idle or waiting for the human), their latest task and result, open work with its checks, and the goals they lead with any open question. Pass employeeId for that employee's recent conversation and work history. Read-only; use it before reporting progress or delegating more.",
+          inputSchema: { employeeId: z.string().optional() },
+        },
+        async ({ employeeId }) => result(teamProgress(s, goals, run.user_id, employee.id, employeeId)),
+      );
     server.registerTool(
       'workspace_read',
       {
@@ -466,6 +500,8 @@ export async function registerWorkspaceTools(
           destinationThread,
         );
         postingActivity(message, 'Posted');
+        // Progress posted mid-run counts as news only once the run ends.
+        s.set('message.postedBy.' + message.id, run.id);
         s.set('run.posted.' + run.id, true);
         return result({
           id: message.id,
@@ -530,6 +566,35 @@ export async function registerWorkspaceTools(
         });
       },
     );
+    if (routines && !quietCheck)
+      server.registerTool(
+        'workspace_routine',
+        {
+          description: `Create and manage the human's repeating work in this conversation, only when they ask for it. kind routine: you do the instructions visibly each time. kind page_watch: plain code reads one public page and you are woken only when the check is met; cheapest, so prefer it when a fixed page holds the answer. kind agent_watch: you check quietly and read-only, for things needing judgement, search, a browser or a connected service; it uses the human's AI allowance, so check no more often than useful. Times are in ${Intl.DateTimeFormat().resolvedOptions().timeZone}. rule is {everyMinutes} or {time:"08:00",days:[1,2,3,4,5]} with 0 as Sunday. Minimum minutes: page_watch 5, routine 15, agent_watch 60. Saving the same name updates it. Saving a page_watch reads the page once and returns the text the watch sees, which can differ from what you see; check it is right. Confirm the returned timing to the human and say it runs only while Abralo is online. Use workspace_schedule for one-off future work.`,
+          inputSchema: {
+            action: z.enum(['save', 'list', 'pause', 'resume', 'run_now', 'remove']),
+            id: z.string().optional(),
+            routine: routineInput.optional(),
+          },
+        },
+        async ({ action, id, routine }) => {
+          if (action === 'list') return result(routines.list(run.user_id, employee.id));
+          if (s.setting('run.readOnly.' + run.id, false))
+            return result({ error: 'This task is limited to review or research.' });
+          if (action === 'save') {
+            if (!routine) return result({ error: 'Supply the routine to save.' });
+            return result(
+              await routines.saveChecked(run.user_id, employee.id, run.conversation_id, routine),
+            );
+          }
+          // An agent manages its own routines, not another agent's.
+          if (!id || !routines.list(run.user_id, employee.id).some((r) => r.id === id))
+            return result({ error: 'Use an id from your own list.' });
+          if (action === 'remove') return result(routines.remove(id, run.user_id));
+          if (action === 'run_now') return result(routines.runNow(id, run.user_id));
+          return result(routines.setEnabled(id, run.user_id, action === 'resume'));
+        },
+      );
     if (employee.canDelegate)
       server.registerTool(
         'workspace_propose_team',
@@ -543,7 +608,10 @@ export async function registerWorkspaceTools(
                 z.object({
                   name: z.string(),
                   role: z.string(),
-                  harness: z.enum(['codex', 'claude', 'opencode']),
+                  harness: z
+                    .enum(['codex', 'claude', 'opencode'])
+                    .optional()
+                    .describe('Leave out to use your own provider. Only signed-in providers are used.'),
                   model: z.string().optional(),
                   instructions: z.string().optional(),
                 }),
@@ -564,11 +632,12 @@ export async function registerWorkspaceTools(
             chiefId: employee.id,
             employees: employees.map((e) => ({
               ...e,
-              model: e.model || '',
+              ...employeeProvider(s, [e.harness, employee.harness], e.model || ''),
               instructions: e.instructions || '',
               cwd: employee.cwd,
             })),
             approved: false,
+            createdAt: now(),
           };
           proposals.push(proposal);
           s.set('proposals.' + run.user_id, proposals);
@@ -1049,7 +1118,14 @@ export async function registerWorkspaceTools(
       async ({ connectionId, tool, arguments: args }) => {
         const access = broker.access(connectionId, employee.id, run.user_id, tool);
         if (!access.read) return result(broker.actions.request(run, connectionId, tool, args));
-        return result(await broker.call(connectionId, employee.id, run.user_id, tool, args));
+        return result(
+          await broker.call(connectionId, employee.id, run.user_id, tool, args, {
+            employeeId: employee.id,
+            conversationId: run.conversation_id,
+            requestMessageId: run.message_id,
+            runId: run.id,
+          }),
+        );
       },
     );
     const transport = new StreamableHTTPServerTransport({

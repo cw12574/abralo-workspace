@@ -245,7 +245,9 @@ export class Store {
       !message?.id ||
       !message.text?.trim() ||
       message.kind === 'system' ||
-      this.setting('message.internal.' + message.id, false)
+      this.setting('message.internal.' + message.id, false) ||
+      // A reply replaced by editing and resending is not news.
+      this.one('SELECT superseded FROM messages WHERE id=?', message.id)?.superseded
     )
       return;
     if (
@@ -353,11 +355,20 @@ export class Store {
     return e ? JSON.parse(e.data) : undefined;
   }
   canUseEmployee(userId: string, id: string) {
+    // A friend's agent never runs here; it is only messaged (see canMessageEmployee).
+    if ((this.employee(id) as any)?.remote) return false;
     return (
       (!this.employee(id)?.deactivatedAt && this.employee(id)?.ownerId === userId) ||
       (!this.employee(id)?.deactivatedAt &&
         !!this.one('SELECT 1 FROM employee_grants WHERE employee_id=? AND user_id=?', id, userId))
     );
+  }
+  /** Whether this person may send a message to this agent, including a friend's agent. */
+  canMessageEmployee(userId: string, id: string) {
+    const e = this.employee(id) as any;
+    if (e?.remote)
+      return !e.deactivatedAt && !!this.one('SELECT 1 FROM employee_grants WHERE employee_id=? AND user_id=?', id, userId);
+    return this.canUseEmployee(userId, id);
   }
   createEmployee(ownerId: string, input: any) {
     const id = uid(),
@@ -430,9 +441,11 @@ export class Store {
               'time',json_extract(data,'$.time'),'updatedAt',json_extract(data,'$.updatedAt'),
               'url',json_extract(data,'$.url'),'textOffset',json_extract(data,'$.textOffset'),
               'hasDetail',json(CASE WHEN COALESCE(json_extract(data,'$.detail'),'') != '' THEN 'true' ELSE 'false' END)) data
-             FROM activities WHERE run_id=?`
-              : 'SELECT data FROM activities WHERE run_id=?',
+             FROM activities WHERE run_id=? AND COALESCE(json_extract(data,'$.messageId'),?)=?`
+              : "SELECT data FROM activities WHERE run_id=? AND COALESCE(json_extract(data,'$.messageId'),?)=?",
             row.run_id,
+            row.id,
+            row.id,
           ).map((a) => JSON.parse(a.data))
         : [],
     };
@@ -460,8 +473,10 @@ export class Store {
     attachments: string[] = [],
     runId: string | null = null,
     internal = false,
+    fixedId?: string,
   ) {
-    const id = uid();
+    // A friend's Abralo sends its own message ids, so both copies match.
+    const id = fixedId || uid();
     this.run(
       'INSERT INTO messages(id,conversation_id,thread_id,author_id,author_name,kind,text,attachments,created_at,run_id) VALUES(?,?,?,?,?,?,?,?,?,?)',
       id,
@@ -547,7 +562,7 @@ export class Store {
             'Other employees cannot join a private direct message. Open their conversation instead.',
           );
         const e = this.employee(target);
-        if (!e || !this.canUseEmployee(user.id, e.id))
+        if (!e || !this.canMessageEmployee(user.id, e.id))
           throw new ApiError(403, 'The account owner must grant access to this employee.');
       }
       const message = this.addMessage(
@@ -569,6 +584,8 @@ export class Store {
         message.id,
       );
       for (const target of targets) {
+        // A friend's agent runs on their computer; the friends link delivers the message.
+        if ((this.employee(target) as any)?.remote) continue;
         const outboxId = uid();
         this.run(
           'INSERT INTO outbox VALUES(?,?,?,?,?,?)',

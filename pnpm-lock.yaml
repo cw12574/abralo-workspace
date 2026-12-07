@@ -133,6 +133,8 @@ importers:
 
   packages/host: {}
 
+  packages/relay: {}
+
 packages:
 
   '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.280':

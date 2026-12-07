@@ -119,13 +119,19 @@ export class ProviderUpdates {
       ...dependencies,
     };
   }
+  private adapter(harness: Harness, root: string) {
+    const adapter = this.deps.adapter(harness, this.deps.binary(root, harness));
+    // An updated provider keeps using the owner's saved API key.
+    this.supervisor.attachCredential?.(harness, adapter);
+    return adapter;
+  }
   restore() {
     for (const harness of Object.keys(this.state) as Harness[]) {
       const state = this.state[harness]!;
       if (!state.active) continue;
       try {
         if (!existsSync(this.base) || !contained(this.base, state.active.root)) throw new Error('Saved provider runtime is unavailable.');
-        this.supervisor.adapters[harness] = this.deps.adapter(harness, this.deps.binary(state.active.root, harness));
+        this.supervisor.adapters[harness] = this.adapter(harness, state.active.root);
       } catch { state.error = 'Using the bundled provider because its saved update is unavailable.'; state.active = undefined; }
     }
   }
@@ -198,7 +204,7 @@ export class ProviderUpdates {
     let candidate: Adapter | undefined;
     let verified: ProviderInfo | undefined;
     try {
-      candidate = this.deps.adapter(harness, this.deps.binary(state.staged.root, harness));
+      candidate = this.adapter(harness, state.staged.root);
       const info = await candidate.info();
       verified = info;
       if (!info.installed || info.authenticated !== true || !info.models?.length || info.catalogueError)

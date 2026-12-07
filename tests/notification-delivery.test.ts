@@ -182,3 +182,49 @@ it('does not overwrite a synchronous native failure with a Windows success statu
   await vi.advanceTimersByTimeAsync(1600);
   expect(s.setting('notifications.delivery.' + owner.id).channel).toBe('none');
 });
+
+async function delivered(type: string, payload: any) {
+  s.emit(type, conversationId, { id: uid(), ...payload }, owner.id);
+  await vi.advanceTimersByTimeAsync(1600);
+  return vi.mocked(sendNativeNotification).mock.calls.at(-1)![1];
+}
+
+it.each([
+  [{ kind: 'question', questions: [{ question: 'Which plan?' }, { question: 'When?' }] }, 'Asks: Which plan? (+1 more)'],
+  [{ kind: 'permission', actionType: 'maintenance', title: 'Restart Abralo: 1.0 → 1.1' }, 'Restart Abralo: 1.0 → 1.1. Needs your approval.'],
+  [{ kind: 'permission', title: 'Bash', detail: { command: 'deploy --token s3cret', description: 'Deploy the site' } }, 'Wants to run a command: Deploy the site. Needs your approval.'],
+  [{ kind: 'permission', title: 'deploy --token s3cret', detail: { command: 'deploy --token s3cret' }, method: 'item/commandExecution/requestApproval' }, 'Wants to run a command. Needs your approval.'],
+  [{ kind: 'permission', title: 'Edit', detail: { file_path: 'C:\\work\\main.ts' } }, 'Wants to change main.ts. Needs your approval.'],
+  [{ kind: 'workspace_access', actionType: 'workspace_access', detail: { type: 'directory', target: 'C:\\work\\site', reason: 'Fix the header.' } }, 'Wants to use site: Fix the header. Needs your approval.'],
+  [{ kind: 'desktop_control', actionType: 'desktop_control', detail: { reason: 'Check the toast.' } }, 'Wants to control your desktop: Check the toast. Needs your approval.'],
+])('names the employee and describes decision %j', async (payload, body) => {
+  expect(await delivered('decision.created', payload)).toMatchObject({ title: 'Agent', body });
+});
+
+it('names the requesting employee, not the conversation, for connections and team proposals', async () => {
+  const other = s.createEmployee(owner.id, { name: 'Website Engineer', harness: 'codex', model: '', cwd: '', role: '', instructions: '' });
+  const connection = uid(), action = uid();
+  s.run('INSERT INTO connections VALUES(?,?,?,?,?,?)', connection, owner.id, 'stripe', 'stripe', 'awaiting_authorization',
+    JSON.stringify({ employeeId: other.id, reason: 'create the live products.' }));
+  expect(await delivered('connection.requested', { id: connection })).toMatchObject({
+    title: 'Website Engineer',
+    body: 'Needs Stripe to create the live products. Connect it to continue.',
+  });
+  s.run('INSERT INTO connection_actions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', action, owner.id, other.id, conversationId,
+    uid(), uid(), connection, 'f', 'create_product', '{"secret":"x"}', 'awaiting_approval', null, now(), now());
+  expect(await delivered('connection.action', { id: action, state: 'awaiting_approval' })).toMatchObject({
+    title: 'Website Engineer',
+    body: 'Wants to run “Create product” in Stripe. Needs your approval.',
+  });
+  expect(await delivered('proposal.created', { chiefId: other.id, employees: [{ name: 'Ann' }, { name: 'Ben' }] })).toMatchObject({
+    title: 'Website Engineer',
+    body: 'Wants to add Ann and Ben to your team. Needs your approval.',
+  });
+});
+
+it('keeps request details out of private previews', async () => {
+  s.set('notifications.' + owner.id, { enabled: true, sound: true, privatePreview: true });
+  expect(await delivered('decision.created', { kind: 'question', questions: [{ question: 'Secret?' }] })).toMatchObject({
+    title: 'Agent', body: 'You have a new message.',
+  });
+});

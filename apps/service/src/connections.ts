@@ -1,6 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { Store, ApiError, hash, uid, now } from './store.js';
 import { ConnectionActions } from './connection-actions.js';
@@ -28,6 +28,21 @@ import { APP_VERSION } from './version.js';
 export type AccountChoice = { account?: string; newAccount?: boolean };
 // Account checks after sign-in, for services Abralo has verified.
 const probes: Record<string, string> = { stripe: 'get_stripe_account_info' };
+export type WaitingRun = {
+  employeeId: string;
+  conversationId: string;
+  requestMessageId: string;
+  runId: string;
+};
+
+/** The provider refused the stored sign-in or key, before running the request. */
+export function rejectedSignIn(error: any) {
+  return (
+    error instanceof UnauthorizedError ||
+    /401|unauthori[sz]ed|invalid_token/i.test(String(error?.message || ''))
+  );
+}
+
 export class ConnectionBroker {
   actions: ConnectionActions;
   /** Tests may point discovery at a stand-in registry or local service. */
@@ -283,6 +298,22 @@ export class ConnectionBroker {
     choice: AccountChoice = {},
   ): any {
     const s = this.store;
+    const blocked = this.blocked(run.user_id).find((b) => b.service === service);
+    if (blocked)
+      return {
+        status: 'blocked_by_human',
+        service,
+        nextStep: `The human does not allow ${blocked.label}. Do not ask for it again. Continue without it: do what you can, then say plainly what is blocked and suggest another way.`,
+      };
+    const declinedHere = s
+      .all("SELECT data FROM connections WHERE owner_id=? AND service=? AND json_extract(data,'$.declined') IS NOT NULL", run.user_id, service)
+      .some((c) => JSON.parse(c.data).declined?.requestMessageId === run.message_id);
+    if (declinedHere)
+      return {
+        status: 'declined_by_human',
+        service,
+        nextStep: 'The human declined this connection for this task. Do not ask again in this task. Continue without it: do what you can, then say plainly what is blocked and suggest another way.',
+      };
     const accounts = this.accounts(run.user_id, service);
     // Every card keeps the server address, so it can become a sign-in for another account.
     server ??= (accounts[0] && this.server(accounts[0])) || undefined;
@@ -351,6 +382,8 @@ export class ConnectionBroker {
     const id = pending?.id || uid();
     const data = {
       ...(pending ? JSON.parse(pending.data) : {}),
+      // A new task may ask again after an earlier "Not now".
+      declined: undefined,
       employeeId: run.employee_id,
       conversationId: run.conversation_id,
       requestMessageId: run.message_id,
@@ -434,6 +467,7 @@ export class ConnectionBroker {
       time: at,
       updatedAt: at,
       textOffset: (live.text || '').length,
+      messageId: live.response_id,
     };
     s.run(
       'INSERT INTO activities VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',
@@ -482,6 +516,7 @@ export class ConnectionBroker {
     connection: any,
     setupData = JSON.parse(connection.data),
     key = connection.id,
+    steer = true,
   ) {
     const s = this.store,
       employeeId = setupData.employeeId,
@@ -537,7 +572,7 @@ export class ConnectionBroker {
     if (active && this.supervisor.active.has(runId)) {
       const config = s.setting('run.config.' + runId, {});
       const adapter = this.supervisor.adapters[config.harness || employee.harness];
-      if (adapter?.steer && (await adapter.steer(runId, continuation).catch(() => false))) {
+      if (steer && adapter?.steer && (await adapter.steer(runId, continuation).catch(() => false))) {
         s.set('connection.continuation.' + key, 'steered');
         return;
       }
@@ -685,6 +720,7 @@ export class ConnectionBroker {
         );
       this.store.emit('connection.ready', data.conversationId, { id }, ownerId);
       this.announceReady(c);
+      await this.resumeAfterSignIn(this.store.one('SELECT * FROM connections WHERE id=?', id) || c);
       await this.resumeWaitingTask(c);
       return { message: 'Connected to ' + account.email, state: 'ready' };
     }
@@ -800,6 +836,7 @@ export class ConnectionBroker {
         ownerId,
       );
       this.announceReady(c);
+      await this.resumeAfterSignIn(this.store.one('SELECT * FROM connections WHERE id=?', id) || c);
       await this.resumeWaitingTask(c);
       return { message: 'Connected and verified.', state: 'ready' };
     } catch (e: any) {
@@ -862,7 +899,15 @@ export class ConnectionBroker {
     }
     return pending;
   }
-  async call(id: string, employeeId: string, ownerId: string, name: string, args: any) {
+  async call(id: string, employeeId: string, ownerId: string, name: string, args: any, run?: WaitingRun) {
+    // Already waiting for the human to sign in again: join the wait instead of failing.
+    const pendingSignIn = this.store.one(
+      "SELECT id,data FROM connections WHERE id=? AND owner_id=? AND state='awaiting_authorization'",
+      id,
+      ownerId,
+    );
+    if (pendingSignIn && JSON.parse(pendingSignIn.data).expired)
+      throw await this.signInExpired(id, run, true);
     const { connection: c, read } = this.access(id, employeeId, ownerId, name);
     id = c.id;
     if (c.service === 'gmail') {
@@ -880,6 +925,22 @@ export class ConnectionBroker {
     try {
       return await client.callTool({ name, arguments: args });
     } catch (error: any) {
+      // The provider rejected the sign-in before running anything, so one quiet retry is
+      // safe for writes too: reconnecting refreshes the token when the provider allows it.
+      if (rejectedSignIn(error)) {
+        this.clients.delete(id);
+        await client.close().catch(() => {});
+        const outcome = await this.ensure(id, ownerId).catch(() => null);
+        const fresh = this.clients.get(id);
+        if (outcome?.state === 'ready' && fresh) {
+          try {
+            return await fresh.callTool({ name, arguments: args });
+          } catch (again: any) {
+            if (!rejectedSignIn(again)) throw again;
+          }
+        }
+        throw await this.signInExpired(id, run);
+      }
       // Only reads are eligible for one transport recovery. Never retry a dispatched write.
       if (!read || !/closed|session|fetch failed|ECONNRESET/i.test(String(error?.message)))
         throw error;
@@ -892,6 +953,134 @@ export class ConnectionBroker {
         throw new ApiError(409, 'Sign-in needs to be completed on the existing connection card.');
       return recovered.callTool({ name, arguments: args });
     }
+  }
+  /**
+   * A connection whose sign-in the provider no longer accepts. Show one sign-in card
+   * where the work is waiting, keep every waiting task, and resume them after sign-in.
+   * Returns the error the agent sees.
+   */
+  async signInExpired(id: string, run?: WaitingRun, joining = false) {
+    const c = this.store.one('SELECT * FROM connections WHERE id=?', id);
+    const vault = await this.storage();
+    const saved = vault.get(id) || {};
+    const usesKey = !!saved.apiKey;
+    // Never keep credentials the provider rejected. The app registration is kept.
+    vault.set(id, { ...saved, tokens: undefined, apiKey: undefined });
+    await this.clients.get(id)?.close().catch(() => {});
+    this.clients.delete(id);
+    const data = JSON.parse(c.data);
+    const waiting: WaitingRun[] = [...(data.waiting || [])];
+    if (run && !waiting.some((w) => w.runId === run.runId)) waiting.push(run);
+    Object.assign(data, {
+      expired: joining ? data.expired : usesKey ? 'key' : 'sign-in',
+      waiting,
+      ...(run && !joining
+        ? {
+            conversationId: run.conversationId,
+            employeeId: run.employeeId,
+            employeeName: this.store.employee(run.employeeId)?.name,
+            requestMessageId: run.requestMessageId,
+            runId: run.runId,
+          }
+        : {}),
+    });
+    this.store.run(
+      "UPDATE connections SET state='awaiting_authorization',data=? WHERE id=?",
+      JSON.stringify(data),
+      id,
+    );
+    this.store.emit('connection.ready', data.conversationId || null, { id, state: 'awaiting_authorization' }, c.owner_id);
+    const service = this.accountName(c);
+    return new ApiError(
+      409,
+      data.expired === 'key'
+        ? `${service} rejected its saved API key, so nothing was sent. The human now has a card to enter a new key. Stop here and do not retry; this task resumes automatically once the key is replaced.`
+        : `The ${service} sign-in has expired, so nothing was sent. The human now has a Sign in again card. Stop here and do not retry or reconnect; this task resumes automatically after they sign in.`,
+    );
+  }
+  /** Services the human chose never to allow, newest first. */
+  blocked(ownerId: string): { service: string; label: string; publisher?: string; at: string }[] {
+    return this.store.setting('connections.blocked.' + ownerId, []);
+  }
+  /**
+   * "Not now" on a request card, optionally blocking the service for every employee.
+   * The card collapses, nothing is left waiting for the human, and the agent carries on.
+   */
+  async decline(id: string, ownerId: string, block = false) {
+    const c = this.store.one('SELECT * FROM connections WHERE id=? AND owner_id=?', id, ownerId);
+    if (!c || c.state === 'ready') throw new ApiError(404, 'Request unavailable');
+    const data = JSON.parse(c.data);
+    const label = this.accountName(c);
+    data.declined = { at: now(), requestMessageId: data.requestMessageId, block };
+    this.store.run('UPDATE connections SET data=? WHERE id=?', JSON.stringify(data), id);
+    if (block) {
+      const server = this.server(c);
+      const list = this.blocked(ownerId).filter((b) => b.service !== c.service);
+      list.unshift({ service: c.service, label, publisher: server?.publisher, at: now() });
+      this.store.set('connections.blocked.' + ownerId, list);
+    }
+    this.store.emit('connection.ready', data.conversationId || null, { id }, ownerId);
+    this.store.emit('inbox.changed', null, {}, ownerId);
+    const waiting: WaitingRun[] = [
+      ...(data.waiting || []),
+      ...(data.runId ? [{ employeeId: data.employeeId, conversationId: data.conversationId, requestMessageId: data.requestMessageId, runId: data.runId }] : []),
+    ];
+    const seen = new Set<string>();
+    for (const w of waiting) {
+      if (!w.runId || seen.has(w.runId)) continue;
+      seen.add(w.runId);
+      await this.resumeWaitingTask(
+        c,
+        {
+          ...w,
+          continuation: block
+            ? `The human chose not to allow ${label}, for this task and in future. Do not ask for it again. Continue without it: do what you can, then say plainly what is blocked and suggest another way.`
+            : `The human declined connecting ${label} for now. Do not ask for it again in this task. Continue without it: do what you can, then say plainly what is blocked and suggest another way.`,
+        },
+        id + '.declined.' + data.declined.at,
+      ).catch(() => {});
+    }
+    return { declined: true, blocked: block };
+  }
+  /** Undo "Not now": the card comes back. A block is lifted separately. */
+  undoDecline(id: string, ownerId: string) {
+    const c = this.store.one('SELECT * FROM connections WHERE id=? AND owner_id=?', id, ownerId);
+    if (!c) throw new ApiError(404, 'Request unavailable');
+    const data = JSON.parse(c.data);
+    if (data.declined?.block) this.unblock(ownerId, c.service);
+    delete data.declined;
+    this.store.run('UPDATE connections SET data=? WHERE id=?', JSON.stringify(data), id);
+    this.store.emit('connection.ready', data.conversationId || null, { id }, ownerId);
+    this.store.emit('inbox.changed', null, {}, ownerId);
+    return { declined: false };
+  }
+  unblock(ownerId: string, service: string) {
+    this.store.set(
+      'connections.blocked.' + ownerId,
+      this.blocked(ownerId).filter((b) => b.service !== service),
+    );
+    this.store.emit('workspace.changed', null, {}, ownerId);
+    return { blocked: this.blocked(ownerId) };
+  }
+  /** After signing in again, resume every task that was waiting on the expired sign-in. */
+  async resumeAfterSignIn(c: any) {
+    const data = JSON.parse(c.data);
+    if (!data.expired) return;
+    const waiting: WaitingRun[] = data.waiting || [];
+    delete data.expired;
+    delete data.waiting;
+    this.store.run('UPDATE connections SET data=? WHERE id=?', JSON.stringify(data), c.id);
+    for (const w of waiting)
+      await this.resumeWaitingTask(
+        c,
+        {
+          ...w,
+          service: this.accountName(c),
+          continuation: `${this.accountName(c)} is signed in again. Continue the existing request from where it stopped, using connectionId ${c.id}. Do not repeat completed work.`,
+        },
+        // Same key as the original sign-in continuation, so a task is never resumed twice.
+        c.id,
+      ).catch(() => {});
   }
   async close() {
     await Promise.allSettled([...this.actions.inflight]);
@@ -1019,6 +1208,15 @@ export function registerConnectionRoutes(app: any, broker: ConnectionBroker) {
       isDefault: broker.defaultAccount(req.user.id, c.service)?.id === c.id,
     };
   });
+  app.post('/api/connections/:id/decline', async (req: any) => {
+    const { block } = z.object({ block: z.boolean().default(false) }).parse(req.body || {});
+    return broker.decline(req.params.id, req.user.id, block);
+  });
+  app.delete('/api/connections/:id/decline', async (req: any) => broker.undoDecline(req.params.id, req.user.id));
+  app.get('/api/connections/blocked', async (req: any) => broker.blocked(req.user.id));
+  app.delete('/api/connections/blocked/:service', async (req: any) =>
+    broker.unblock(req.user.id, String(req.params.service)),
+  );
   /** Sign in again on the same account entry. Employee access is kept. */
   app.post('/api/connections/:id/reconnect', async (req: any) => {
     const c = s.one(

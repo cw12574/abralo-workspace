@@ -1,5 +1,14 @@
 import { ProviderUpdates } from './provider-updates.js';
-import { defaultProvider, rememberFirstProvider, saveDefaultProvider } from './provider-default.js';
+import { Friends, type FriendsOptions } from './friends.js';
+import { Keys, type KeysOptions } from './keys.js';
+import {
+  assertProviderUsable,
+  defaultProvider,
+  employeeProvider,
+  rememberFirstProvider,
+  saveDefaultProvider,
+  registerProviderStatus,
+} from './provider-default.js';
 import { RECOMMENDED_MODEL } from './model-catalogue.js';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
@@ -29,9 +38,14 @@ import {
 } from './store.js';
 import { Supervisor } from './supervisor.js';
 import { MessageBranches } from './message-branches.js';
+import { attention, isMarkedUnread, markUnread } from './attention.js';
+import { WorkspaceAccess } from './workspace-access.js';
+import { releaseIdleTaskFolders } from './task-context.js';
+import { Routines } from './routines.js';
 import { EmployeeInput, Harness, SendMessage } from '../../../packages/contracts/src/index.js';
 import { summaryEvent } from '../../../packages/contracts/src/activity-summary.js';
 import { ensureDirectory, execFileAsync, killTree, launch } from '../../../packages/host/src/index.js';
+import { ProviderKeys, type KeyHarness } from './provider-keys.js';
 import { CodexAdapter } from './adapters/codex.js';
 import { registerWorkspaceTools } from './workspace-tools.js';
 import { registerNotifications } from './notifications.js';
@@ -49,7 +63,7 @@ import { Briefings, registerBriefingRoutes } from './briefings.js';
 import { APP_VERSION } from './version.js';
 export async function createApp(
   store: Store,
-  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig } = {},
+  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig; friends?: FriendsOptions; keys?: KeysOptions } = {},
 ) {
   const app = Fastify({ logger: false, bodyLimit: 200000, trustProxy: false });
   const canonicalDataDirectory = realpathSync(store.dir);
@@ -58,11 +72,53 @@ export async function createApp(
     .digest('hex');
   const buildId = process.env.WORKSPACE_BUILD_ID || 'unmanaged';
   const supervisor = options.supervisor || new Supervisor(store);
+  registerProviderStatus(() => supervisor.catalogue.snapshot());
+  const providerKeys = new ProviderKeys(store);
+  await providerKeys.load();
+  supervisor.useProviderKeys?.(providerKeys);
   const maintenance = createMaintenance(store, supervisor, options.maintenance);
   supervisor.approvalActions.set('maintenance', async (data, decision) => {
     if (store.user(decision.user_id)?.role !== 'owner')
       throw new ApiError(403, 'Owner access required.');
     return maintenance.execute(data.detail.jobId);
+  });
+  const routines = new Routines(store, supervisor);
+  const access = new WorkspaceAccess(store);
+  supervisor.access = access;
+  supervisor.approvalActions.set('workspace_access', async (data, decision, resolution) => {
+    const { type, employeeId, target } = data.detail;
+    if (!store.canUseEmployee(decision.user_id, employeeId))
+      throw new ApiError(403, 'Employee access is no longer available.');
+    const chosen = target || (type === 'directory' ? resolution.path : resolution.repo);
+    const grant =
+      type === 'directory'
+        ? await access.grantFolder(employeeId, decision.user_id, chosen)
+        : await access.grantRepo(employeeId, decision.user_id, chosen);
+    store.emit('workspace.changed', null, {}, decision.user_id);
+    return grant;
+  });
+  supervisor.resumeTask = (userId, run, key, continuation, steer) =>
+    broker.resumeWaitingTask(
+      { id: key, owner_id: userId },
+      {
+        employeeId: run.employee_id,
+        conversationId: run.conversation_id,
+        requestMessageId: run.message_id,
+        runId: run.id,
+        continuation,
+      },
+      key,
+      steer,
+    );
+  const ownEmployee = (req: any) => {
+    const e = store.employee(req.params.id);
+    if (!e || e.ownerId !== user(req).id) throw new ApiError(403, 'Employee is unavailable.');
+    return e;
+  };
+  app.get('/api/employees/:id/access', async (req) => access.list(ownEmployee(req).id));
+  app.delete('/api/employees/:id/access/:grant', async (req) => {
+    access.revoke(user(req).id, ownEmployee(req).id, (req.params as any).grant);
+    return { ok: true };
   });
   await app.register(cookie);
   await app.register(multipart, { limits: { fileSize: 25 * 1024 * 1024, files: 1 } });
@@ -463,10 +519,12 @@ if ($selected) { [Console]::WriteLine($selected) }
   });
   app.get('/api/workspace', async (req) => {
     const u = user(req);
+    const { counts: needs, readable } = attention(store, u.id, (action) =>
+      broker.actions.isDismissed(action),
+    );
     const conversations = store
       .all(
-        `SELECT c.*,m.last_read,(SELECT COUNT(*) FROM messages msg WHERE msg.conversation_id=c.id AND msg.seq>m.last_read AND msg.author_id<>? AND msg.kind<>'system' AND msg.text<>'' AND ${visibleMessageSql}) unread FROM conversations c JOIN members m ON m.conversation_id=c.id WHERE m.user_id=? AND c.kind IN ('dm','human_dm') ORDER BY c.created_at`,
-        u.id,
+        "SELECT c.* FROM conversations c JOIN members m ON m.conversation_id=c.id WHERE m.user_id=? AND c.kind IN ('dm','human_dm') ORDER BY c.created_at",
         u.id,
       )
       .map((c) => ({
@@ -475,7 +533,11 @@ if ($selected) { [Console]::WriteLine($selected) }
         kind: c.kind,
         employeeId: c.employee_id,
         createdAt: c.created_at,
-        unread: c.unread,
+        unread: needs.get(c.id) || 0,
+        // The other person in a direct message between people.
+        ...(c.kind === 'human_dm'
+          ? { personId: store.one('SELECT user_id FROM members WHERE conversation_id=? AND user_id<>? LIMIT 1', c.id, u.id)?.user_id }
+          : {}),
       }));
     const availableEmployees = store
       .all(
@@ -485,11 +547,6 @@ if ($selected) { [Console]::WriteLine($selected) }
       )
       .map((e) => {
         const value = JSON.parse(e.data);
-        value.attentionUnread = store.one(
-          "SELECT COUNT(*) n FROM inbox i JOIN messages msg ON msg.id=i.message_id JOIN members m ON m.conversation_id=msg.conversation_id AND m.user_id=i.user_id WHERE i.user_id=? AND i.seen=0 AND msg.author_id=? AND msg.conversation_id IN (SELECT id FROM conversations WHERE kind IN ('dm','human_dm'))",
-          u.id,
-          value.id,
-        ).n;
         value.working = !!store.one(
           "SELECT 1 FROM runs r JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=? WHERE r.employee_id=? AND r.state IN ('accepted','dispatching','running','cancelling')",
           u.id,
@@ -515,6 +572,9 @@ if ($selected) { [Console]::WriteLine($selected) }
           };
         if (value.ownerId !== u.id)
           value.dmId = conversations.find((c) => c.employeeId === value.id)?.id;
+        value.attentionUnread = needs.get(value.dmId) || 0;
+        value.attentionReadable = readable.has(value.dmId);
+        value.markedUnread = !!value.dmId && isMarkedUnread(store, u.id, value.dmId);
         return value;
       });
     const ownedEmployees = store
@@ -539,6 +599,7 @@ if ($selected) { [Console]::WriteLine($selected) }
         ),
       })),
       humans: store.all('SELECT id,name,role FROM humans'),
+      friends: u.role === 'owner' ? friends.list() : [],
       cursor: store.replay.head(),
       capabilities: { remoteConfigured: !!process.env.WORKSPACE_PUBLIC_URL, version: APP_VERSION },
     };
@@ -617,8 +678,55 @@ if ($selected) { [Console]::WriteLine($selected) }
     store.emit('models.changed', null, {}, user(req).id);
     return { harness: b.harness };
   });
+  const changingKeys = new Set<KeyHarness>();
+  const changeKey = async (harness: KeyHarness, change: () => void | Promise<void>) => {
+    const label = harness === 'claude' ? 'Claude' : 'Codex';
+    if (changingKeys.has(harness)) throw new ApiError(409, `The ${label} account is already being changed.`);
+    changingKeys.add(harness);
+    try {
+      if (supervisor.providerActivating || supervisor.maintenance)
+        throw new ApiError(409, 'Abralo is updating. Try again in a moment.');
+      // Running Claude tasks keep the account they started with. Codex shares one process,
+      // so its account can only change while nothing is using it.
+      if (harness === 'codex' && (supervisor.active.size || supervisor.inflight.size))
+        throw new ApiError(409, 'Agents are working. Change the Codex account when they finish.');
+      supervisor.providerActivating = true;
+      try {
+        await change();
+        if (harness === 'codex') await (supervisor.adapters.codex as CodexAdapter).reconnect?.();
+      } finally {
+        supervisor.providerActivating = false;
+      }
+    } finally {
+      changingKeys.delete(harness);
+    }
+    void supervisor.dispatch();
+    // A check that began with the old account must not be the one shown.
+    await supervisor.catalogue.pending.get(harness)?.catch(() => {});
+    await supervisor.catalogue.refresh(harness, true).catch(() => {});
+    return { ok: true };
+  };
+  app.put('/api/providers/:harness/api-key', async (req) => {
+    owner(req);
+    const { harness } = z.object({ harness: z.enum(['claude', 'codex']) }).parse(req.params);
+    const { key } = z
+      .object({
+        key: z.string().trim().max(400),
+        billingConsent: z.literal(true),
+      })
+      .parse(req.body);
+    if (!/^[\x21-\x7e]{20,400}$/.test(key)) throw new ApiError(400, 'That does not look like an API key.');
+    await providerKeys.verify(harness, key);
+    return changeKey(harness, () => providerKeys.save(harness, key));
+  });
+  app.delete('/api/providers/:harness/api-key', async (req) => {
+    owner(req);
+    const { harness } = z.object({ harness: z.enum(['claude', 'codex']) }).parse(req.params);
+    return changeKey(harness, () => providerKeys.remove(harness));
+  });
   app.post('/api/providers/codex/login', async (req) => {
     owner(req);
+    if (providerKeys.has('codex')) throw new ApiError(409, 'Remove the API key before signing in with ChatGPT.');
     return (supervisor.adapters.codex as CodexAdapter).login();
   });
   let claudeLogin: any = null;
@@ -629,18 +737,19 @@ if ($selected) { [Console]::WriteLine($selected) }
     clearTimeout(current.timer);
     if (current.process.pid) void killTree(current.process.pid);
   };
-  app.addHook('onClose', async () => stopClaudeLogin());
+  app.addHook('onClose', async () => {
+    stopClaudeLogin();
+    await providerKeys.close();
+  });
   app.post('/api/providers/claude/login', async (req) => {
     owner(req);
     // Every click starts a clean attempt. An abandoned one must never hand back
     // a stale link or block the next sign-in.
     stopClaudeLogin();
     const process = launch('claude', ['auth', 'login', '--claudeai']);
-    const info: any = {
-      message:
-        'Complete the Claude sign-in in your browser. This page will notice when it finishes.',
-      startedAt: now(),
-    };
+    // The CLI opens the browser itself, on a link that returns here by itself. The
+    // link it prints is only a fallback: it ends on a code to paste.
+    const info: any = { opensBrowser: true, startedAt: now() };
     const attempt: any = { process, info };
     claudeLogin = attempt;
     attempt.timer = setTimeout(() => {
@@ -651,7 +760,7 @@ if ($selected) { [Console]::WriteLine($selected) }
     const capture = (d: Buffer) => {
       output = (output + d.toString()).slice(-8000);
       const url = output.match(
-        /https:\/\/(?:claude\.ai|claude\.com|platform\.claude\.com|console\.anthropic\.com)\/[^\s\x1b]+/,
+        /https:\/\/(?:claude\.ai|claude\.com|platform\.claude\.com|console\.anthropic\.com)\/[^\s\x00-\x1f]+/,
       );
       if (url) info.authUrl = url[0];
     };
@@ -741,6 +850,7 @@ if ($selected) { [Console]::WriteLine($selected) }
   app.post('/api/employees', async (req) => {
     owner(req);
     const b = EmployeeInput.parse(req.body);
+    assertProviderUsable(b.harness);
     return store.createEmployee(user(req).id, b);
   });
   const protectLastAgent = (ownerId: string, removingId: string) => {
@@ -868,6 +978,8 @@ if ($selected) { [Console]::WriteLine($selected) }
         409,
         'The agent has stopped accepting work, but its current run is still stopping. Retry deletion shortly.',
       );
+    // Tidy its finished worktrees first; any holding changes or commits are kept.
+    await releaseIdleTaskFolders(store, id).catch(() => {});
     const viewers = new Set([
       actor.id,
       ...store
@@ -1117,7 +1229,7 @@ if ($selected) { [Console]::WriteLine($selected) }
           id,
           user(req).id,
         )
-        .map((d) => ({ ...d, ...JSON.parse(d.data) })),
+        .map((d) => ({ ...d, ...JSON.parse(d.data), failure: store.setting('decision.failure.' + d.id) })),
       attachments: store.all(
         'SELECT id,name,mime,size FROM attachments WHERE conversation_id=?',
         id,
@@ -1233,15 +1345,42 @@ if ($selected) { [Console]::WriteLine($selected) }
     if (!b.text.trim() && !b.attachments.length)
       throw new ApiError(400, 'Write a message or attach a file.');
     const m = store.accept(user(req), id, b);
+    if (isMarkedUnread(store, user(req).id, id)) {
+      markUnread(store, user(req).id, id, false);
+      store.emit('inbox.changed', null, {}, user(req).id);
+    }
     store.run(
       'DELETE FROM drafts WHERE user_id=? AND conversation_id=? AND thread_id=?',
       user(req).id,
       id,
       b.threadId || '',
     );
-    // Human corrections stop this conversation's current turn. Dispatch is
-    // serialized per agent, so the correction resumes after the old turn exits.
-    for (const job of store.all('SELECT employee_id FROM outbox WHERE message_id=?', m.id))
+    // A message to an agent that is already working here reaches it at its next step,
+    // without stopping it. Where the provider cannot take it mid-task, the current turn
+    // stops and the message runs next, as a correction. Dispatch is serialized per agent.
+    for (const job of store.all('SELECT id,employee_id FROM outbox WHERE message_id=?', m.id)) {
+      // An agent still running after its task was marked done gets this message mid-task.
+      supervisor.reopenLive(job.employee_id);
+      const busy = store.all(
+        "SELECT id FROM runs WHERE user_id=? AND employee_id=? AND conversation_id=? AND COALESCE(thread_id,'')=? AND state IN ('running','waiting_input','waiting_permission') AND message_id<>?",
+        user(req).id,
+        job.employee_id,
+        id,
+        b.threadId || '',
+        m.id,
+      );
+      const target = busy.find((run: any) => supervisor.active.has(run.id));
+      // Claim the job first, so it can never also start a run of its own.
+      if (
+        target &&
+        store.run("UPDATE outbox SET status='done' WHERE id=? AND status IN ('pending','new')", job.id).changes
+      ) {
+        if (await supervisor.deliver(target.id, m.id)) {
+          store.set('outbox.deliveredRun.' + job.id, target.id);
+          continue;
+        }
+        store.run("UPDATE outbox SET status='pending' WHERE id=? AND status='done'", job.id);
+      }
       for (const run of store.all(
         "SELECT id FROM runs WHERE user_id=? AND employee_id=? AND conversation_id=? AND COALESCE(thread_id,'')=? AND state IN ('running','waiting_input','waiting_permission')",
         user(req).id,
@@ -1254,8 +1393,17 @@ if ($selected) { [Console]::WriteLine($selected) }
           store.one('SELECT message_id FROM runs WHERE id=?', run.id)?.message_id !== m.id
         )
           supervisor.cancel(user(req).id, run.id);
+    }
     queueMicrotask(() => void supervisor.dispatch());
     return m;
+  });
+  app.post('/api/conversations/:id/unread', async (req) => {
+    const id = (req.params as any).id;
+    store.authorize(user(req).id, id);
+    const { unread } = z.object({ unread: z.boolean() }).parse(req.body);
+    markUnread(store, user(req).id, id, unread);
+    store.emit('inbox.changed', null, {}, user(req).id);
+    return { ok: true };
   });
   app.post('/api/conversations/:id/read', async (req) => {
     const id = (req.params as any).id;
@@ -1356,7 +1504,15 @@ if ($selected) { [Console]::WriteLine($selected) }
     return reply.send(createReadStream(a.path));
   });
   app.post('/api/runs/:id/cancel', async (req) => {
-    supervisor.cancel(user(req).id, (req.params as any).id);
+    const runId = (req.params as any).id;
+    // A friend's agent stops on their computer.
+    if (friends.isRemoteRun(runId)) {
+      const run = store.one('SELECT * FROM runs WHERE id=?', runId);
+      if (run.user_id !== user(req).id) throw new ApiError(403, 'This run belongs to another human.');
+      friends.cancel(runId);
+      return { ok: true };
+    }
+    supervisor.cancel(user(req).id, runId);
     return { ok: true };
   });
   app.patch('/api/runs/:id/auto-resume', async (req) => {
@@ -1388,6 +1544,7 @@ if ($selected) { [Console]::WriteLine($selected) }
         answers: z.record(z.string(), z.any()).optional(),
         path: z.string().max(2000).optional(),
         repo: z.string().max(500).optional(),
+        remember: z.boolean().optional(),
       })
       .parse(req.body);
     await supervisor.resolve(user(req).id, (req.params as any).id, b.version, b);
@@ -1563,14 +1720,46 @@ if ($selected) { [Console]::WriteLine($selected) }
     const version = (req.body as any)?.version;
     if (version !== proposal.version) throw new ApiError(409, 'The proposal has changed.');
     store.db.transaction(() => {
+      const proposer = store.employee(proposal.chiefId);
       proposal.employees = proposal.employees.map((e: any) =>
-        store.createEmployee(user(req).id, EmployeeInput.parse(e)),
+        store.createEmployee(
+          user(req).id,
+          EmployeeInput.parse({
+            ...e,
+            // Checked again at approval: sign-in may have changed since the proposal.
+            ...employeeProvider(store, [e.harness, proposer?.harness], e.model || ''),
+          }),
+        ),
       );
       proposal.approved = true;
       handoffTeam(store, user(req), proposal);
       store.set('proposals.' + user(req).id, proposals);
     })();
     void supervisor.dispatch();
+    return proposal;
+  });
+  /** "Not now" on a team proposal; the Chief hears about it on its next turn. */
+  app.post('/api/proposals/:id/decline', async (req) => {
+    owner(req);
+    const undo = (req.body as any)?.undo === true;
+    const proposals = store.setting('proposals.' + user(req).id, []);
+    const proposal = proposals.find((p: any) => p.id === (req.params as any).id);
+    if (!proposal || proposal.approved) throw new ApiError(404, 'Proposal unavailable');
+    const names = proposal.employees.map((e: any) => e.name).join(', ');
+    const notes = store.setting('proposal.declinedNotes.' + proposal.chiefId, []);
+    if (undo) {
+      delete proposal.declined;
+      store.set('proposal.declinedNotes.' + proposal.chiefId, notes.filter((n: any) => n.id !== proposal.id));
+    } else {
+      proposal.declined = now();
+      store.set('proposal.declinedNotes.' + proposal.chiefId, [
+        ...notes.filter((n: any) => n.id !== proposal.id),
+        { id: proposal.id, text: `The human declined your proposal to create ${names}. Do not propose it again unless they ask; carry on with the existing team.` },
+      ]);
+    }
+    store.set('proposals.' + user(req).id, proposals);
+    store.emit('proposal.created', proposal.conversationId, proposal, user(req).id);
+    store.emit('inbox.changed', null, {}, user(req).id);
     return proposal;
   });
   app.post('/api/proposals/:id/brief', async (req) => {
@@ -1623,6 +1812,16 @@ if ($selected) { [Console]::WriteLine($selected) }
   supervisor.briefings = briefings;
   registerBriefingRoutes(app, briefings, supervisor);
   const computer = new ComputerUse(store, supervisor);
+  // API keys agents use without seeing them.
+  const keys = new Keys(store, supervisor, options.keys);
+  supervisor.keys = keys;
+  app.get('/api/keys', async (req) => keys.list(owner(req).id));
+  app.delete('/api/keys/:id', async (req) => keys.remove(owner(req).id, (req.params as any).id));
+  app.post('/api/keys/save', async (req) => {
+    const { decisionId, value } = z.object({ decisionId: z.string().uuid(), value: z.string().min(1).max(8192) }).parse(req.body);
+    await keys.type(owner(req).id, decisionId, value);
+    return { saved: true };
+  });
   app.get('/api/desktop-control', async (req) => {
     owner(req);
     return computer.status(user(req).id);
@@ -1631,7 +1830,21 @@ if ($selected) { [Console]::WriteLine($selected) }
     owner(req);
     return computer.revoke(user(req).id);
   });
-  await registerWorkspaceTools(app, store, supervisor, broker, maintenance, goals, work, computer);
+  // The agent's background browser, shown live in its conversation.
+  app.get('/api/conversations/:id/browser', async (req) => {
+    const id = (req.params as any).id;
+    store.authorize(user(req).id, id);
+    return computer.pages(id, user(req).id);
+  });
+  app.get('/api/runs/:id/browser-frame', async (req, reply) => {
+    const run = store.one('SELECT * FROM runs WHERE id=?', (req.params as any).id);
+    if (!run || run.user_id !== user(req).id) throw new ApiError(404, 'Not found.');
+    const frame = await computer.frame(run.id).catch(() => null);
+    if (!frame) return reply.code(204).send();
+    reply.header('cache-control', 'no-store').header('x-page-url', encodeURI(frame.url)).type('image/jpeg');
+    return reply.send(frame.image);
+  });
+  await registerWorkspaceTools(app, store, supervisor, broker, maintenance, goals, work, computer, routines);
   app.get('/api/maintenance', async (req) => {
     owner(req);
     return maintenance.status();
@@ -1646,7 +1859,55 @@ if ($selected) { [Console]::WriteLine($selected) }
     return maintenance.execute(z.object({ jobId: z.string().uuid() }).parse(req.body).jobId);
   });
   await registerNotifications(app, store);
-  registerOperations(app, store, supervisor);
+  registerOperations(app, store, supervisor, routines);
+  // Friends: another person's Abralo, linked through the relay.
+  const friends = new Friends(store, {
+    ...options.friends,
+    dispatch: () => void supervisor.dispatch(),
+    cancel: (userId, runId) => supervisor.cancel(userId, runId),
+  });
+  await friends.start();
+  app.get('/api/friends', async (req) => {
+    owner(req);
+    return { friends: friends.list(), relay: friends.relay };
+  });
+  app.post('/api/friends/invites', async (req) => {
+    owner(req);
+    return friends.invite();
+  });
+  app.post('/api/friends/preview', async (req) => {
+    owner(req);
+    const { invite } = z.object({ invite: z.string().min(10).max(4000) }).parse(req.body);
+    try {
+      return friends.preview(invite);
+    } catch (e: any) {
+      throw new ApiError(400, e.message);
+    }
+  });
+  app.post('/api/friends/join', async (req) => {
+    owner(req);
+    const { invite } = z.object({ invite: z.string().min(10).max(4000) }).parse(req.body);
+    return friends.join(invite);
+  });
+  app.delete('/api/friends/:id', async (req) => {
+    owner(req);
+    return friends.remove((req.params as any).id);
+  });
+  app.put('/api/friends/people/:personId/agents/:agentId', async (req) => {
+    owner(req);
+    const { shared } = z.object({ shared: z.boolean() }).parse(req.body);
+    const { personId, agentId } = req.params as any;
+    return friends.share(personId, agentId, shared);
+  });
+  app.get('/api/conversations/:id/friend-requests', async (req) => {
+    const id = (req.params as any).id;
+    store.authorize(user(req).id, id);
+    return user(req).role === 'owner' ? friends.pending(id) : [];
+  });
+  app.post('/api/friend-requests/:id', async (req) => {
+    const { action } = z.object({ action: z.enum(['allow', 'always', 'decline']) }).parse(req.body);
+    return friends.decide(owner(req).id, (req.params as any).id, action);
+  });
   const staticRoot = options.staticRoot || resolve('dist/web');
   if (existsSync(staticRoot)) {
     await app.register(staticFiles, { root: staticRoot });
@@ -1663,6 +1924,8 @@ if ($selected) { [Console]::WriteLine($selected) }
     await providerUpdates.close();
     maintenance.close();
     await computer.close();
+    await keys.close();
+    await friends.close();
     await supervisor.dispose();
     await broker.close();
     store.close();

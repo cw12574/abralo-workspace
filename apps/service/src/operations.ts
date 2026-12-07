@@ -4,14 +4,22 @@ import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { Store, ApiError, uid, now } from './store.js';
 import type { Supervisor } from './supervisor.js';
 import Database from 'better-sqlite3';
+import { Routines, registerRoutineRoutes } from './routines.js';
 import { startupInfo, setStartup } from './startup.js';
 import { APP_VERSION } from './version.js';
 
-export function tickSchedules(s: Store, sup: Supervisor) {
+export function tickSchedules(s: Store, sup: Supervisor, routines?: Routines) {
   if (sup.maintenance) return;
+  if (routines) void routines.tick().catch((error) => console.error('Routine check failed:', error));
   for (const row of s.all("SELECT id FROM runs WHERE state='provider_limited' ORDER BY updated_at"))
     void sup.resumeProviderLimited(row.id);
-  for (const row of s.all('SELECT * FROM schedules WHERE enabled=1 AND next_at<=?', now())) {
+  const plain = s.one("SELECT 1 FROM sqlite_master WHERE name='routines'")
+    ? ' AND id NOT IN (SELECT schedule_id FROM routines)'
+    : '';
+  for (const row of s.all(
+    'SELECT * FROM schedules WHERE enabled=1 AND next_at<=?' + plain,
+    now(),
+  )) {
     s.db.transaction(() => {
       const due = s.one(
         'SELECT * FROM schedules WHERE id=? AND enabled=1 AND next_at<=?',
@@ -51,7 +59,8 @@ export function tickSchedules(s: Store, sup: Supervisor) {
   }
   void sup.dispatch();
 }
-export function registerOperations(app: any, s: Store, sup: Supervisor) {
+export function registerOperations(app: any, s: Store, sup: Supervisor, routines: Routines) {
+  registerRoutineRoutes(app, s, routines);
   app.get('/api/startup', async (req: any) => {
     if (req.user.role !== 'owner') throw new ApiError(403, 'Owner access required');
     return startupInfo();
@@ -61,7 +70,10 @@ export function registerOperations(app: any, s: Store, sup: Supervisor) {
     return setStartup(z.object({ enabled: z.boolean() }).parse(req.body).enabled);
   });
   app.get('/api/schedules', async (req: any) =>
-    s.all('SELECT * FROM schedules WHERE user_id=?', req.user.id),
+    s.all(
+      'SELECT * FROM schedules WHERE user_id=? AND id NOT IN (SELECT schedule_id FROM routines)',
+      req.user.id,
+    ),
   );
   app.post('/api/schedules', async (req: any) => {
     const b = z
@@ -152,8 +164,8 @@ export function registerOperations(app: any, s: Store, sup: Supervisor) {
         'Saved conversations, settings and attachments. Provider credentials and working repositories are excluded.',
     };
   });
-  const timer = setInterval(() => tickSchedules(s, sup), 30000);
+  const timer = setInterval(() => tickSchedules(s, sup, routines), 30000);
   timer.unref();
-  app.addHook('onReady', async () => tickSchedules(s, sup));
+  app.addHook('onReady', async () => tickSchedules(s, sup, routines));
   app.addHook('onClose', async () => clearInterval(timer));
 }

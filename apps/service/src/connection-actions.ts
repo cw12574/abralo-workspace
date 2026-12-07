@@ -186,6 +186,12 @@ export class ConnectionActions {
         row.owner_id,
         row.tool,
         JSON.parse(row.arguments),
+        {
+          employeeId: row.employee_id,
+          conversationId: row.conversation_id,
+          requestMessageId: row.request_id,
+          runId: row.run_id,
+        },
       );
       state = result?.isError ? 'failed' : 'succeeded';
     } catch (error) {

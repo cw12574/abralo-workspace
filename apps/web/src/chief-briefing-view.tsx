@@ -32,10 +32,12 @@ export function BriefingsView({
   conversationId,
   initialBriefingId,
   onOpenVoiceSettings,
+  onOpenHistory,
 }: {
   conversationId?: string;
   initialBriefingId?: string;
   onOpenVoiceSettings: () => void;
+  onOpenHistory: () => void;
 }) {
   const [people, setPeople] = useState<Person[]>([]),
     [hostId, setHostId] = useState('');
@@ -528,6 +530,11 @@ export function BriefingsView({
                     {muted ? 'Unmute' : 'Mute'}
                   </button>
                 </div>
+              )}
+              {(!meeting || complete) && (
+                <button className="chief-text-link" onClick={onOpenHistory}>
+                  Past briefings
+                </button>
               )}
             </div>
           }

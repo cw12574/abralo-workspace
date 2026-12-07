@@ -781,6 +781,36 @@ The workspace schedules continuation. Do not use workspace_schedule for this goa
       question,
     );
     if (old?.state === 'needs_input' && old.question === question) return;
+    this.postCheckIn(g, question, false);
+  }
+
+  /** An unanswered question is asked again once per review interval, like a person following up.
+   * Reading the question clears its dot; it does not count as an answer. */
+  private remind(g: any) {
+    const p = this.policy(g.id);
+    if (g.status !== 'active' || p?.state !== 'needs_input' || !p.question) return;
+    if (this.pendingDecision(g.id)) return;
+    const key = 'goal.remindAt.' + g.id;
+    const every = Math.max(60, p.review_minutes || 1440);
+    const at = this.store.setting(key, '');
+    if (!at) {
+      // Questions saved before reminders existed are first followed up one interval from now.
+      this.store.set(key, after(every));
+      return;
+    }
+    if (Date.parse(at) > Date.now()) return;
+    this.store.set(key, after(every));
+    // Never stack follow-ups the human has not seen yet.
+    const last = this.store.setting('goal.checkInMessage.' + g.id, '');
+    if (
+      last &&
+      this.store.one('SELECT 1 FROM inbox WHERE user_id=? AND message_id=? AND seen=0', g.owner_id, last)
+    )
+      return;
+    this.postCheckIn(g, p.question, true);
+  }
+
+  private postCheckIn(g: any, question: string, reminder: boolean) {
     // Deliver privately when the original conversation or lead is unavailable; never broaden visibility.
     const e = this.store.employee(g.lead_agent_id);
     let cid: string,
@@ -796,14 +826,20 @@ The workspace schedules continuation. Do not use workspace_schedule for this goa
       }
     }
     const human = this.store.user(g.owner_id);
-    this.store.addMessage(
+    const m = this.store.addMessage(
       cid,
       e?.id || 'workspace',
       e?.name || 'Workspace',
       'agent',
-      `@${human?.name || 'Owner'} — ${g.title}\n\n${question}`,
+      `@${human?.name || 'Owner'} — ${reminder ? 'Still waiting on your answer: ' : ''}${g.title}\n\n${question}`,
       threadId,
     );
+    this.store.set('goal.checkInMessage.' + g.id, m.id);
+    if (!reminder)
+      this.store.set(
+        'goal.remindAt.' + g.id,
+        after(Math.max(60, this.policy(g.id)?.review_minutes || 1440)),
+      );
   }
 
   reply(g: any, text: string) {
@@ -1010,6 +1046,7 @@ The workspace schedules continuation. Do not use workspace_schedule for this goa
       );
       return;
     }
+    this.remind(g);
     const waiting = this.policy(g.id);
     if (g.status === 'active' && ['needs_permission', 'waiting_external'].includes(waiting.state)) {
       const ids: string[] = s.setting('goal.wait.actions.' + g.id, []);

@@ -637,7 +637,7 @@ it('assigns durable goals to the real employee with success measures and starts 
   expect(goals.get(saved.result.goalId, f.owner.id).execution.state).toBe('saved');
   expect(f.store.all('SELECT * FROM goals')).toHaveLength(2);
 });
-it('reads only Chief-visible goals and reassigns an existing paused goal without restarting or increasing limits', () => {
+it('reads every team goal with its lead and reassigns an existing paused goal without restarting or increasing limits', () => {
   const f = chiefFixture(),
     goals = new Goals(f.store);
   const goal = goals.create(f.owner.id, {
@@ -659,7 +659,10 @@ it('reads only Chief-visible goals and reassigns an existing paused goal without
     args: {},
   });
   expect(read.result.goals.map((g: any) => g.id)).toContain(goal.id);
-  expect(JSON.stringify(read.result)).not.toContain(privateGoal.id);
+  // The Chief coordinates the team, so it can see goals other employees lead.
+  expect(read.result.goals.find((g: any) => g.id === privateGoal.id)).toMatchObject({
+    leadAgentName: f.people[2].name,
+  });
   const quote = 'Make the engineer lead the demand goal, but leave it paused.';
   f.briefings.turn(f.b.id, f.owner.id, { id: 'change-lead', speaker: 'You', text: quote });
   const input = {

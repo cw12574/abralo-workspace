@@ -176,10 +176,6 @@
 .preview-prose .caption {
   line-height: 1.6;
 }
-.preview-prose table {
-  display: block;
-  overflow: auto;
-}
 .preview-code {
   margin: 0;
   padding: var(--space-5);

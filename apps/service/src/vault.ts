@@ -7,7 +7,16 @@ export class Vault {
     private dir: string,
     private key: Buffer,
   ) {}
-  static async open(dir: string) {
+  private static opening = new Map<string, Promise<Vault>>();
+  /** Callers opening a new vault together must share one key, not each write their own. */
+  static open(dir: string): Promise<Vault> {
+    const pending = Vault.opening.get(dir);
+    if (pending) return pending;
+    const work = Vault.load(dir).finally(() => Vault.opening.delete(dir));
+    Vault.opening.set(dir, work);
+    return work;
+  }
+  private static async load(dir: string) {
     const path = join(dir, process.platform === 'win32' ? 'vault-key.dpapi' : 'vault-key');
     let key: Buffer;
     if (existsSync(path)) {

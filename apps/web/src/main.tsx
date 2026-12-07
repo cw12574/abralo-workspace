@@ -10,6 +10,7 @@ import React, {
   useCallback,
   useMemo,
   useId,
+  Fragment,
 } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -32,6 +33,7 @@ import {
   RefreshCw,
   Bell,
   FileText,
+  ChevronLeft,
   ChevronRight,
   ArrowUpRight,
   Copy,
@@ -49,6 +51,7 @@ import {
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { estimateMessageHeight } from './message-height';
 import '@fontsource/ibm-plex-sans/400.css';
 import '@fontsource/ibm-plex-sans/500.css';
 import '@fontsource/ibm-plex-sans/600.css';
@@ -56,11 +59,15 @@ import '@fontsource/ibm-plex-mono/400.css';
 import './style.css';
 import { WorkspaceMark, NavigationMark, AgentNavigationRow } from './employee-navigation';
 import { EmployeeList } from './employee-list';
+import { EmployeeMenu, type EmployeeMenuTarget } from './employee-menu';
 import { SidePanel } from './side-panel';
+import { tableComponents } from './reply-table';
 import { PreviewContext, usePreview, type PreviewItem } from './preview-model';
 import './preview.css';
 const PreviewViewer = lazy(() => import('./preview-viewer'));
 import { api } from './api';
+import { FriendJoin, FriendRequests, FriendsInvite, takeJoinCode } from './friends';
+import { AgentBrowser } from './agent-browser';
 import { ActivityStep } from './activity-step';
 import { CodeBlock } from './code-block';
 import { unlockSound, messageSound } from './sounds';
@@ -95,6 +102,8 @@ import { BriefingsView } from './chief-briefing-view';
 import { VoiceSettings } from './voice-settings';
 import { BriefingHistory } from './briefing-history';
 import { WorkCards, useConversationWork } from './work-cards';
+import { RoutinesView } from './routines-view';
+import { agentTemplates, type AgentTemplate } from './agent-templates';
 import type { Employee, Message, ProviderInfo } from '../../../packages/contracts/src/index';
 import { activityLabel, isQuietStep } from '../../../packages/contracts/src/activity-label';
 const EMPTY_MESSAGES: Message[] = [];
@@ -471,6 +480,7 @@ function App() {
     ),
     [thread, setThread] = useState<Message | null>(null),
     [modal, setModal] = useState(''),
+    [joinCode, setJoinCode] = useState<string | null>(() => takeJoinCode()),
     [confirmAction, setConfirmAction] = useState<any>(null),
     [mobile, setMobile] = useState(false),
     [theme, setTheme] = useState(localStorage.getItem('theme') || 'light'),
@@ -696,6 +706,16 @@ function App() {
           'run.changed',
           'inbox.changed',
           'notification.message',
+          // Anything that starts or stops needing the human updates the dots at once.
+          'decision.created',
+          'decision.resolved',
+          'decision.updated',
+          'connection.requested',
+          'connection.ready',
+          'connection.action',
+          'connection.action.dismissed',
+          'proposal.created',
+          'goal.changed',
         ].includes(event.type)
       )
         void refresh().catch(() => {});
@@ -791,7 +811,30 @@ function App() {
       120,
     );
   };
+  const [employeeMenu, setEmployeeMenu] = useState<EmployeeMenuTarget | null>(null);
+  const menuEmployee =
+    employeeMenu && workspace?.employees.find((e: Employee) => e.id === employeeMenu.id);
+  const markUnread = (conversationId: string, unread: boolean) =>
+    api(`/conversations/${conversationId}/unread`, { unread })
+      .then(() => refresh())
+      .catch((e) => setError(e.message));
+  // Opening a conversation again is what clears your own unread mark.
+  const clearUnreadMark = (conversationId: string) => {
+    if (workspace?.employees.some((e: Employee) => e.dmId === conversationId && e.markedUnread))
+      void markUnread(conversationId, false);
+  };
+  const markEmployee = async (employee: Employee, unread: boolean) => {
+    if (!unread)
+      try {
+        await api(`/conversations/${employee.dmId}/read`, { seq: Number.MAX_SAFE_INTEGER });
+      } catch (e: any) {
+        setError(e.message);
+        return;
+      }
+    await markUnread(employee.dmId, unread);
+  };
   const choose = (id: string, threadId?: string) => {
+    clearUnreadMark(id);
     setPreview(null);
     setPanelExpanded(false);
     setResumeThread(false);
@@ -923,6 +966,8 @@ function App() {
         }
         onDone={async (id: string) => {
           await refresh();
+          // Setup usually signs a provider in; later forms must not see the old status.
+          void api('/providers').then(setProviders).catch(() => {});
           choose(id);
         }}
         fail={setError}
@@ -934,9 +979,27 @@ function App() {
     inactiveEmployee = (workspace.inactiveEmployees ?? []).find(
       (e: Employee) => e.id === conversation?.employeeId,
     );
+  const friendOf = (personId: string) =>
+    (workspace.friends || []).find((f: any) => f.person?.id === personId);
+  // The friend whose conversation with one of your agents this is, if any.
+  const watchedFriend =
+    employee && !employee.remote && conversation && conversation.id !== employee.dmId
+      ? (workspace.friends || []).find((f: any) =>
+          f.conversations?.some((c: any) => c.id === conversation.id),
+        )
+      : null;
+  const remoteOwner = employee?.remote
+    ? (workspace.friends || []).find((f: any) => f.id === employee.remote.link)
+    : null;
+  const person =
+    conversation?.kind === 'human_dm'
+      ? workspace.humans.find((h: any) => h.id === conversation.personId)
+      : null;
   const conversationIdentity = (
     <>
-      {employee || inactiveEmployee ? (
+      {person ? (
+        <Avatar id={person.id} name={person.name} human size={34} />
+      ) : employee || inactiveEmployee ? (
         <Avatar
           id={(employee || inactiveEmployee).id}
           name={(employee || inactiveEmployee).name}
@@ -946,11 +1009,19 @@ function App() {
         <WorkspaceMark size={24} />
       )}
       <div>
-        <h1>{conversation?.name}</h1>
+        <h1>{person?.name || conversation?.name}</h1>
         <p>
-          {employee || inactiveEmployee
-            ? `${names[(employee || inactiveEmployee).harness]} · ${(employee || inactiveEmployee).role || 'Agent'}${inactiveEmployee ? ' · Deactivated' : ''}`
-            : 'Shared conversation'}
+          {employee?.remote
+            ? `Runs on ${employee.remote.owner}'s computer · ${remoteOwner?.online ? 'Online' : 'Offline'}`
+            : watchedFriend
+              ? `${watchedFriend.name}'s conversation · You approve each request`
+              : employee || inactiveEmployee
+                ? `${names[(employee || inactiveEmployee).harness]} · ${(employee || inactiveEmployee).role || 'Agent'}${inactiveEmployee ? ' · Deactivated' : ''}`
+                : conversation?.kind === 'human_dm'
+                    ? person?.role === 'remote'
+                    ? `Friend · ${friendOf(person.id)?.online ? 'Online' : 'Offline'} · End-to-end encrypted`
+                    : 'Person'
+                  : 'Shared conversation'}
         </p>
       </div>
     </>
@@ -960,6 +1031,15 @@ function App() {
       className={`workspace${resizing ? ' resizing' : ''}`}
       style={{ '--sidebar-width': `${sidebarWidth}px` } as React.CSSProperties}
     >
+      {employeeMenu && menuEmployee && (
+        <EmployeeMenu
+          key={`${employeeMenu.id}:${employeeMenu.x}:${employeeMenu.y}`}
+          target={employeeMenu}
+          employee={menuEmployee}
+          onMark={(unread) => void markEmployee(menuEmployee, unread)}
+          onClose={() => setEmployeeMenu(null)}
+        />
+      )}
       <aside className={mobile ? 'sidebar open' : 'sidebar'}>
         <button
           className="workspace-name"
@@ -1012,6 +1092,7 @@ function App() {
               onClick={() => choose(e.dmId)}
               onIntent={() => prefetchConversation(e.dmId)}
               onIntentEnd={cancelPrefetch}
+              onMenu={e.remote ? undefined : (row, x, y) => setEmployeeMenu({ id: e.id, row, x, y })}
               avatar={<Avatar id={e.id} name={e.name} size={26} />}
             />
           )}
@@ -1044,9 +1125,9 @@ function App() {
           {workspace.humans
             .filter((h: any) => h.id !== workspace.user.id)
             .map((h: any) => (
+              <Fragment key={h.id}>
               <button
-                className="nav-row employee-row"
-                key={h.id}
+                className={`nav-row employee-row${workspace.conversations.find((c: any) => c.id === selected)?.personId === h.id ? ' selected' : ''}`}
                 disabled={h.id === workspace.user.id}
                 onClick={async () => {
                   try {
@@ -1063,8 +1144,38 @@ function App() {
                   {h.name}
                   {h.id === workspace.user.id ? ' (you)' : ''}
                 </span>
-                <span className="member-kind">Person</span>
+                {h.role === 'remote' ? (
+                  <span className="member-kind friend-kind">
+                    {friendOf(h.id) ? (
+                      <>
+                        <span className={`presence-dot${friendOf(h.id).online ? ' online' : ''}`} aria-hidden="true" />
+                        {friendOf(h.id).online ? 'Friend · online' : 'Friend'}
+                      </>
+                    ) : (
+                      'Not connected'
+                    )}
+                  </span>
+                ) : (
+                  <span className="member-kind">Person</span>
+                )}
               </button>
+              {(friendOf(h.id)?.conversations || []).map((c: any) => (
+                <button
+                  key={c.id}
+                  className={`nav-row employee-row friend-thread-row${selected === c.id ? ' selected' : ''}`}
+                  onClick={() => choose(c.id)}
+                >
+                  <Avatar id={c.agentId} name={c.agentName} size={20} />
+                  <span className="employee-name" title={`${h.name}'s conversation with ${c.agentName}`}>
+                    {c.agentName}
+                  </span>
+                  <span className="member-kind">with {h.name}</span>
+                  <span className="agent-unread-slot" aria-hidden="true">
+                    {workspace.conversations.find((x: any) => x.id === c.id)?.unread > 0 && <span className="unread-dot" />}
+                  </span>
+                </button>
+              ))}
+              </Fragment>
             ))}
         </nav>
         {workspace.user.role === 'owner' && <ModelNotice onOpen={() => { setModal('model-settings'); setMobile(false); }} />}
@@ -1206,7 +1317,7 @@ function App() {
               </div>
             </>
           ) : conversation ? (
-            employee ? (
+            employee && !employee.remote ? (
               <button
                 className="conversation-identity"
                 aria-label={`${employee?.name || conversation.name} settings`}
@@ -1221,8 +1332,6 @@ function App() {
           ) : (
             <h1>Workspace</h1>
           )}
-          {workspace.user.role === 'owner' && view === 'chat' && employee && (workspace.chiefOfStaffId === employee.id || /\bchief of staff\b/i.test(employee.name + ' ' + employee.role)) &&
-            <button className="quiet-button" onClick={() => setModal('briefing-history')}>Morning briefings</button>}
           <div className={`search-anchor${modal === 'search' ? ' open' : ''}`} ref={searchAnchor}>
             <button
               className="icon workspace-search-icon"
@@ -1312,7 +1421,7 @@ function App() {
             onOpenConnections={() => setView('connections')}
           />
         ) : view === 'briefings' ? (
-          <BriefingsView conversationId={selected || undefined} initialBriefingId={briefingId} onOpenVoiceSettings={() => setModal('voice-settings')} />
+          <BriefingsView conversationId={selected || undefined} initialBriefingId={briefingId} onOpenVoiceSettings={() => setModal('voice-settings')} onOpenHistory={() => setModal('briefing-history')} />
         ) : view === 'goals' ? (
           <GoalsView
             conversationId={selected}
@@ -1342,6 +1451,7 @@ function App() {
                 onMessageChange={updateMessage}
                 fail={setError}
                 onRead={refresh}
+                unread={conversation.unread}
                 onOpenGoals={() => setView('goals')}
                 revision={revision}
                 readOnly={!!conversation.agentDeactivated}
@@ -1420,6 +1530,7 @@ function App() {
                           restoreViewport={resumeThread}
                           id={selected}
                           threadId={thread.id}
+                          unread={conversation.unread}
                           employee={employee}
                           employees={workspace.employees}
                           conversations={workspace.conversations}
@@ -1469,6 +1580,17 @@ function App() {
           </button>
         </div>
       )}
+      {joinCode && workspace.user.role === 'owner' && (
+        <Modal title="Join a friend" onClose={() => setJoinCode(null)}>
+          <FriendJoin
+            code={joinCode}
+            onDone={(joined) => {
+              setJoinCode(null);
+              if (joined) void refresh();
+            }}
+          />
+        </Modal>
+      )}
       {modal === 'employee' && (
         <AddEmployee
           providers={providers}
@@ -1498,10 +1620,11 @@ function App() {
           }
         />
       )}
-      {modal === 'briefing-history' && <Modal title="Morning briefings" onClose={() => setModal('')}><BriefingHistory onOpen={(id) => { setBriefingId(id); setView('briefings'); setModal(''); }} /></Modal>}
+      {modal === 'briefing-history' && <Modal title="Past briefings" onClose={() => setModal('')}><BriefingHistory onOpen={(id) => { setBriefingId(id); setView('briefings'); setModal(''); }} /></Modal>}
       {['settings', 'voice-settings', 'model-settings'].includes(modal) && (
         <SettingsPanel
           workspace={workspace}
+          onAddAgent={() => setModal('employee')}
           initialTab={modal === 'voice-settings' ? 'voice' : modal === 'model-settings' ? 'accounts' : 'general'}
           onClose={() => setModal('')}
           refresh={refresh}
@@ -1725,6 +1848,7 @@ function Onboarding({
               {(!provider?.authenticated || harness === 'opencode') && (
                 // Share onboarding's provider status, so finishing sign-in unlocks Continue.
                 <ProviderLogin
+                  key={harness}
                   harness={harness}
                   fail={fail}
                   provider={provider}
@@ -1918,6 +2042,7 @@ function Chat({
   onThread,
   fail,
   onRead,
+  unread = 0,
   onOpenGoals,
   revision,
   focusMessage,
@@ -2097,11 +2222,7 @@ function Chat({
     };
   }, [modelMenuOpen]);
   useEffect(() => {
-    api('/proposals')
-      .then((p) =>
-        setProposals(p.filter((p: any) => p.conversationId === id && !p.approved && !p.superseded)),
-      )
-      .catch(() => {});
+    refreshProposals();
     api('/connections')
       .then((c) =>
         setConnections(
@@ -2115,7 +2236,16 @@ function Chat({
       .then(setConnectionActions)
       .catch(() => {});
   }, [id, revision]);
+  const latestSegment = new Map<string, string>();
+  for (const m of messages) if (m.runId) latestSegment.set(m.runId, m.id);
   const confirmedKeys = new Set(messages.map((m) => m.clientKey));
+  function refreshProposals() {
+    api('/proposals')
+      .then((p) =>
+        setProposals(p.filter((p: any) => p.conversationId === id && !p.approved && !p.superseded)),
+      )
+      .catch(() => {});
+  }
   const pending = outgoing.filter((item) => !confirmedKeys.has(item.message.clientKey));
   const visibleMessages = [...messages, ...pending.map((item) => item.message)];
   const workItems = useConversationWork(id, messages.map((m) => m.id), revision, fail);
@@ -2167,10 +2297,17 @@ function Chat({
   };
   const visibleAttachments = [...attachments, ...pending.flatMap((item) => item.files)];
   const savedViewport = useMemo(() => conversationCache.viewport(pageView), [pageView]);
+  // The width message text wraps in, read from a drawn message, so unmeasured
+  // messages get a close height estimate and the scrollbar doesn't jump.
+  const textWidth = useRef(0);
   const virtual = useVirtualizer({
     count: visibleMessages.length,
     getScrollElement: () => scroll.current,
-    estimateSize: () => 140,
+    estimateSize: (index) =>
+      estimateMessageHeight(
+        visibleMessages[index],
+        textWidth.current || Math.max(240, (scroll.current?.clientWidth || 900) - 110),
+      ),
     getItemKey: (index) => visibleMessages[index].clientKey || visibleMessages[index].id,
     initialOffset: restoreViewport ? savedViewport?.offset || 0 : 0,
     initialMeasurementsCache: savedViewport?.measurements,
@@ -2178,6 +2315,17 @@ function Chat({
       ? { width: savedViewport.width, height: savedViewport.height }
       : undefined,
     overscan: 5,
+  });
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!element) return;
+    let width = 0;
+    for (const p of element.querySelectorAll('[data-message-id] article p'))
+      width = Math.max(width, p.getBoundingClientRect().width);
+    if (width && Math.abs(width - textWidth.current) > 8) {
+      textWidth.current = width;
+      virtual.measure();
+    }
   });
   useConversationViewport(
     pageView,
@@ -2235,7 +2383,8 @@ function Chat({
       window.removeEventListener('focus', markVisibleRead);
       document.removeEventListener('visibilitychange', markVisibleRead);
     };
-  }, [latestReadSequence, id, atLatest, historyBefore, onRead]);
+    // `unread` changes when a reply finishes in view, after its text was already read.
+  }, [latestReadSequence, unread, id, atLatest, historyBefore, onRead]);
   const latestRun = runs.reduce<any>(
     (latest, run) =>
       !latest ||
@@ -2485,7 +2634,9 @@ function Chat({
         <div style={{ height: virtual.getTotalSize(), position: 'relative', width: '100%' }}>
           {virtual.getVirtualItems().map((item) => {
             const m = visibleMessages[item.index],
-              run = runs.find((r) => r.id === m.runId);
+              // A reply that continued below a human message is finished; only the
+              // latest part of the run shows its live state.
+              run = m.runId && latestSegment.get(m.runId) === m.id ? runs.find((r) => r.id === m.runId) : undefined;
             const originLabel = undefined;
             const local = pending.find((entry) => entry.message.id === m.id);
             return (
@@ -2547,7 +2698,15 @@ function Chat({
               onResume={resumeAfterProvider}
             />
           )}
-          {proposals.map((p) => (
+          {proposals.map((p) =>
+            p.declined ? (
+              <DeclinedNote
+                key={p.id}
+                text={`You declined the proposal to create ${p.employees.map((e: any) => e.name).join(', ')}.`}
+                onUndo={() => api(`/proposals/${p.id}/decline`, { undo: true }).then(refreshProposals)}
+                fail={fail}
+              />
+            ) : (
             <div className="proposal inline-card" key={p.id}>
               <div className="proposal-heading">
                 <div>
@@ -2567,6 +2726,7 @@ function Chat({
                   </span>
                 </div>
               ))}
+              <div className="proposal-actions">
               <button
                 className="primary"
                 onClick={async () => {
@@ -2580,9 +2740,22 @@ function Chat({
               >
                 {p.employees.length === 1 ? 'Create this employee' : 'Create these employees'}
               </button>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  onClick={() =>
+                    api(`/proposals/${p.id}/decline`, {}).then(refreshProposals).catch((e) => fail(e.message))
+                  }
+                >
+                  Not now
+                </button>
+              </div>
               <small>Want to make changes? Reply in this conversation.</small>
             </div>
-          ))}
+            ),
+          )}
+          <AgentBrowser conversationId={id} />
+          <FriendRequests conversationId={id} fail={fail} />
           {decisions.map((d) => (
             <Decision key={d.id} decision={d} fail={fail} />
           ))}
@@ -2982,7 +3155,17 @@ function Chat({
                 )}
               </div>
               <span className="composer-spacer" />
-              {uploading && <span className="composer-hint">Adding attachment…</span>}
+              {uploading ? (
+                <span className="composer-hint">Adding attachment…</span>
+              ) : (
+                active.length > 0 &&
+                employee &&
+                ['claude', 'codex'].includes(employee.harness) && (
+                  <span className="composer-hint composer-steer-hint">
+                    {employee.name} reads new messages at the next step
+                  </span>
+                )
+              )}
               <div className="composer-runtime">
                 {employee && employee.ownerId === user.id && (
                   <PermissionMenu employee={employee} fail={fail} />
@@ -3100,6 +3283,54 @@ const runStatusLabels: Record<string, string> = {
   failed: 'Stopped with an error',
 };
 
+const limitWindowNames: Record<string, string> = {
+  session: 'session limit',
+  weekly: 'weekly limit',
+  rate: 'rate limit',
+  usage: 'usage limit',
+};
+const limitHarness: Record<string, string> = { 'Claude Code': 'claude', Codex: 'codex' };
+/**
+ * A paused turn, worded and laid out like the usage page's "Needs attention" rows:
+ * the provider's mark, when work continues, and one quiet control.
+ */
+function LimitWait({ run, busy, onAutoResume }: any) {
+  const limit = run.limit;
+  const provider = limit.provider || 'The provider';
+  const retry = Date.parse(limit.retryAt);
+  const upcoming = Number.isFinite(retry) && retry > Date.now();
+  const automatic = !!run.autoResume;
+  const reason = `${provider}’s ${limitWindowNames[limit.window] || 'usage limit'}`;
+  const title = upcoming
+    ? automatic
+      ? `Paused until ${usageTime(retry)}`
+      : `Paused · resets ${usageTime(retry)}`
+    : automatic
+      ? 'Resuming shortly'
+      : `${provider} should be available again`;
+  const subtitle = automatic
+    ? `${reason}. Continues automatically.`
+    : upcoming
+      ? `${reason}. Waiting for you to resume.`
+      : `${reason} has reset.`;
+  return (
+    <div className="limit-wait">
+      <ServiceMark service={limitHarness[provider] || provider} name={provider} size={18} />
+      <div className="limit-wait-text">
+        <strong>{title}</strong>
+        <span>{subtitle}</span>
+      </div>
+      <button
+        type="button"
+        className="quiet-button limit-wait-action"
+        disabled={busy}
+        onClick={() => void onAutoResume(!automatic)}
+      >
+        {automatic ? 'Don’t resume' : upcoming ? 'Resume automatically' : 'Resume now'}
+      </button>
+    </div>
+  );
+}
 const NO_TEXT_REVEALS: { start: number; end: number; at: number }[] = [];
 // One stretch of reply text. Memoised so earlier stretches do not reparse while the
 // latest one streams in.
@@ -3116,6 +3347,7 @@ const MarkdownSegment = React.memo(function MarkdownSegment({
       rehypePlugins={[[rehypeTextReveal, { source, reveals }]]}
       urlTransform={(url) => (url.startsWith('workspace-person:') ? url : defaultUrlTransform(url))}
       components={{
+        ...tableComponents,
         pre: ({ node }) => <CodeBlock node={node} />,
         a: ({ children, href, ...p }) => {
           if (href?.startsWith('workspace-person:'))
@@ -3146,6 +3378,47 @@ const MarkdownSegment = React.memo(function MarkdownSegment({
   );
 });
 
+type ResendPreview = { running: boolean; laterMessages: number; done: string[]; pending: string[] };
+// Resending reruns the agent from this message. Agents act in the real world, so say
+// plainly what resending replaces and what an earlier version already did.
+function ResendNote({ preview }: { preview: ResendPreview | null }) {
+  if (!preview) return null;
+  const later = preview.laterMessages;
+  const lines = [
+    preview.running && 'Stops the reply in progress.',
+    later > 0 &&
+      `The ${later === 1 ? 'message' : `${later} messages`} after this one move to the earlier version. You can switch back to it.`,
+  ].filter(Boolean) as string[];
+  if (!lines.length && !preview.done.length && !preview.pending.length) return null;
+  return (
+    <div className="resend-note" role="note">
+      {lines.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+      {preview.done.length > 0 && (
+        <>
+          <p>Already done. Resending won't undo it:</p>
+          <ul>
+            {preview.done.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {preview.pending.length > 0 && (
+        <>
+          <p>Waiting for your approval. Resending declines it:</p>
+          <ul>
+            {preview.pending.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
 function MessageView({
   message: m,
   originLabel,
@@ -3169,6 +3442,10 @@ function MessageView({
   const [editError, setEditError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [resumeBusy, setResumeBusy] = useState(false);
+  // What resending would replace, fetched when editing a message that went to an agent.
+  const [resendPreview, setResendPreview] = useState<ResendPreview | null>(null);
+  const [versionBusy, setVersionBusy] = useState(false);
+  const [versionError, setVersionError] = useState('');
   const editorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (editing)
@@ -3210,13 +3487,43 @@ function MessageView({
     run &&
     run.state !== 'completed' &&
     (!activities.length || !['accepted', 'dispatching', 'running'].includes(run.state));
-  const saveEdit = async () => {
+  const startEditing = () => {
+    setEditText(m.text);
+    setEditError('');
+    setResendPreview(null);
+    setEditing(true);
+    if (m.resendable)
+      api(`/messages/${encodeURIComponent(m.id)}/resend-preview`)
+        .then(setResendPreview)
+        .catch(() => {});
+  };
+  const switchVersion = async (version: number) => {
+    setVersionBusy(true);
+    setVersionError('');
+    try {
+      const updated = await api(
+        `/messages/${encodeURIComponent(m.id)}/version`,
+        { version },
+        'PUT',
+      );
+      await onMutated?.(updated);
+    } catch (e: any) {
+      setVersionError(e.message);
+    } finally {
+      setVersionBusy(false);
+    }
+  };
+  const resendEdit = !!m.resendable;
+  const editUnchanged = editText === m.text;
+  const editEmpty = !editText.trim() && !m.attachments?.length;
+  const saveEdit = async (resend = false) => {
+    if (editBusy || editEmpty || (!resend && editUnchanged)) return;
     setEditBusy(true);
     setEditError('');
     try {
       const updated = await api(
         `/messages/${encodeURIComponent(m.id)}`,
-        { text: editText },
+        resend ? { text: editText, resend: true } : { text: editText },
         'PATCH',
       );
       await onMutated?.(updated);
@@ -3304,7 +3611,38 @@ function MessageView({
               </span>
             </button>
           )}
-          {m.editedAt && !m.deletedAt && <span className="message-edited">edited</span>}
+          {m.editedAt && !m.deletedAt && !(m.versionCount > 1) && (
+            <span className="message-edited">edited</span>
+          )}
+          {m.versionCount > 1 && !m.deletedAt && (
+            <span className="message-versions" role="group" aria-label="Message versions">
+              {canManage && (
+                <button
+                  className="icon message-version-step"
+                  aria-label="Show previous version"
+                  title="Previous version"
+                  disabled={versionBusy || m.version <= 1}
+                  onClick={() => void switchVersion(m.version - 1)}
+                >
+                  <ChevronLeft size={13} />
+                </button>
+              )}
+              <span aria-live="polite">
+                {m.version}/{m.versionCount}
+              </span>
+              {canManage && (
+                <button
+                  className="icon message-version-step"
+                  aria-label="Show next version"
+                  title="Next version"
+                  disabled={versionBusy || m.version >= m.versionCount}
+                  onClick={() => void switchVersion(m.version + 1)}
+                >
+                  <ChevronRight size={13} />
+                </button>
+              )}
+            </span>
+          )}
           {(onThread || (canManage && !m.deletedAt)) && (
             <div className="message-actions" role="group" aria-label="Message actions">
               {onThread && (
@@ -3323,11 +3661,7 @@ function MessageView({
                     className="icon message-action"
                     aria-label="Edit message"
                     title="Edit message"
-                    onClick={() => {
-                      setEditText(m.text);
-                      setEditError('');
-                      setEditing(true);
-                    }}
+                    onClick={startEditing}
                   >
                     <Pencil size={14} />
                   </button>
@@ -3356,6 +3690,11 @@ function MessageView({
             </span>
           )}
         </div>
+        {versionError && (
+          <div className="message-edit-error message-version-error" role="alert">
+            {versionError}
+          </div>
+        )}
         {m.deletedAt ? (
           <div className="message-deleted">Message deleted</div>
         ) : editing ? (
@@ -3371,7 +3710,7 @@ function MessageView({
                   setEditing(false);
                 } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                   event.preventDefault();
-                  void saveEdit();
+                  void saveEdit(resendEdit);
                 }
               }}
             />
@@ -3380,20 +3719,37 @@ function MessageView({
                 {editError}
               </div>
             )}
+            {resendEdit && <ResendNote preview={resendPreview} />}
             <div className="message-editor-footer">
-              <span className="quiet">Esc to cancel · Ctrl/⌘+Enter to save</span>
+              <span className="quiet">
+                Esc to cancel · Ctrl/⌘+Enter to {resendEdit ? 'resend' : 'save'}
+              </span>
               <div className="message-editor-actions">
                 <button className="secondary" disabled={editBusy} onClick={() => setEditing(false)}>
                   Cancel
                 </button>
+                {resendEdit && (
+                  <button
+                    className="secondary"
+                    title="Fix the wording without rerunning the agent"
+                    disabled={editBusy || editUnchanged || editEmpty}
+                    onClick={() => void saveEdit(false)}
+                  >
+                    Save only
+                  </button>
+                )}
                 <button
                   className="primary"
-                  disabled={
-                    editBusy || editText === m.text || (!editText.trim() && !m.attachments?.length)
-                  }
-                  onClick={() => void saveEdit()}
+                  disabled={editBusy || editEmpty || (!resendEdit && editUnchanged)}
+                  onClick={() => void saveEdit(resendEdit)}
                 >
-                  {editBusy ? 'Saving…' : 'Save'}
+                  {editBusy
+                    ? resendEdit
+                      ? 'Resending…'
+                      : 'Saving…'
+                    : resendEdit
+                      ? 'Save and resend'
+                      : 'Save'}
                 </button>
               </div>
             </div>
@@ -3454,42 +3810,24 @@ function MessageView({
                 role="status"
               >
                 {run.state === 'provider_limited' && run.limit ? (
-                  <div className="limit-wait-card">
-                    <div className="limit-wait-heading">
-                      <span className="run-status-mark" aria-hidden="true" />
-                      <span>
-                        {run.limit.provider} {run.limit.window} limit reached
-                      </span>
-                    </div>
-                    <div className="limit-wait-detail">
-                      {Date.parse(run.limit.retryAt) > Date.now()
-                        ? `Expected to be available ${new Date(run.limit.retryAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-                        : 'Waiting for the provider to make this available again'}
-                    </div>
-                    <label className="limit-resume-toggle">
-                      <input
-                        type="checkbox"
-                        checked={!!run.autoResume}
-                        disabled={resumeBusy}
-                        onChange={async (event) => {
-                          const enabled = event.currentTarget.checked;
-                          setResumeBusy(true);
-                          try {
-                            await api(
-                              `/runs/${encodeURIComponent(run.id)}/auto-resume`,
-                              { enabled },
-                              'PATCH',
-                            );
-                          } catch (error) {
-                            console.error('Could not update automatic resume preference', error);
-                          } finally {
-                            setResumeBusy(false);
-                          }
-                        }}
-                      />
-                      <span>Resume automatically when available</span>
-                    </label>
-                  </div>
+                  <LimitWait
+                    run={run}
+                    busy={resumeBusy}
+                    onAutoResume={async (enabled: boolean) => {
+                      setResumeBusy(true);
+                      try {
+                        await api(
+                          `/runs/${encodeURIComponent(run.id)}/auto-resume`,
+                          { enabled },
+                          'PATCH',
+                        );
+                      } catch (error) {
+                        console.error('Could not update automatic resume preference', error);
+                      } finally {
+                        setResumeBusy(false);
+                      }
+                    }}
+                  />
                 ) : (
                   <>
                     <span className="run-status-mark" aria-hidden="true" />
@@ -3523,18 +3861,35 @@ function MessageView({
 const MemoMessageView = React.memo(MessageView);
 function Decision({ decision: d, fail }: any) {
   const [answer, setAnswer] = useState(''),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState<false | 'allow' | 'task' | 'decline'>(false);
+  const access = d.kind === 'workspace_access';
+  const form = d.actionType === 'browser_form';
+  const signIn = d.actionType === 'browser_sign_in';
+  const apiKey = d.actionType === 'api_key';
+  const [keyValue, setKeyValue] = useState('');
+  async function saveKey() {
+    setBusy('allow');
+    try {
+      await api('/keys/save', { decisionId: d.id, value: keyValue });
+      setKeyValue('');
+    } catch (e: any) {
+      fail(e.message);
+      setBusy(false);
+    }
+  }
+  const target = d.detail?.target;
   const [projectPath, setProjectPath] = useState(d.detail?.suggestedPath || '');
   const [projectRepo, setProjectRepo] = useState(d.detail?.suggestedRepo || '');
-  async function resolve(allow: boolean) {
-    setBusy(true);
+  async function resolve(allow: boolean, remember = false) {
+    setBusy(allow ? (remember ? 'task' : 'allow') : 'decline');
     try {
       const answers: Record<string, any> = {};
       for (const q of d.questions || []) answers[q.id || q.question] = { answers: [answer] };
       await api('/decisions/' + d.id, {
         version: d.version,
         allow,
-        ...(allow && d.kind === 'workspace_access'
+        ...(remember ? { remember } : {}),
+        ...(allow && access && !target
           ? d.detail.type === 'directory'
             ? { path: projectPath }
             : { repo: projectRepo }
@@ -3542,12 +3897,13 @@ function Decision({ decision: d, fail }: any) {
         ...(d.kind === 'question' ? { answers } : {}),
       });
     } catch (e: any) {
-      fail(e.message);
+      // A saved request keeps its card and shows the reason there.
+      if (!access || !d.actionType) fail(e.message);
       setBusy(false);
     }
   }
   return (
-    <div className="inline-card decision">
+    <div className="inline-card decision" aria-busy={!!busy}>
       <strong>{d.title}</strong>
       {d.questions?.map((q: any, i: number) => (
         <p key={i}>{q.question || q.header}</p>
@@ -3562,10 +3918,71 @@ function Decision({ decision: d, fail }: any) {
             Stop control at any time from the visible banner.
           </p>
         </div>
-      ) : d.kind === 'workspace_access' ? (
+      ) : apiKey ? (
+        <form
+          className="ui-stack api-key-card"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (keyValue.trim()) void saveKey();
+          }}
+        >
+          {d.detail?.reason && <p>{d.detail.reason}</p>}
+          <label className="ui-field">
+            {d.detail?.service} key
+            <input
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={keyValue}
+              placeholder="Paste the key here"
+              onChange={(e) => setKeyValue(e.target.value)}
+            />
+          </label>
+          <p className="caption">
+            {d.detail?.keyUrl && (
+              <>
+                <a href={d.detail.keyUrl} target="_blank" rel="noreferrer">
+                  Get a {d.detail.service} key
+                </a>
+                {' · '}
+              </>
+            )}
+            Saved encrypted on this computer and used only with {d.detail?.hosts?.join(', ')}. Your agents never see it.
+          </p>
+        </form>
+      ) : signIn ? (
+        <div className="ui-stack">
+          <p>{d.detail?.reason}</p>
+          <p className="caption">
+            {busy === 'allow'
+              ? `A browser window is open at ${d.detail?.site}. Sign in there, then close the window.`
+              : `A browser window opens at ${d.detail?.site}. Sign in, then close it. Your agents stay signed in for next time, and never see your password.`}
+          </p>
+        </div>
+      ) : form ? (
+        <div className="ui-stack">
+          <p>
+            {d.detail.control ? <>Press <strong>{d.detail.control}</strong> on </> : 'Submit on '}
+            <span className="decision-address">{d.detail.url}</span>
+          </p>
+          {d.detail.values?.length > 0 ? (
+            <dl className="decision-values">
+              {d.detail.values.map((v: any, i: number) => (
+                <div key={i}>
+                  <dt>{v.name}</dt>
+                  <dd>{v.value || '(empty)'}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            d.detail.fields?.length > 0 && <p className="caption">Sends: {d.detail.fields.join(', ')}</p>
+          )}
+          {d.detail.sendsTo && <p className="caption">To: {d.detail.sendsTo}</p>}
+        </div>
+      ) : access ? (
         <div className="workspace-access-fields">
           <p>{d.detail.reason}</p>
-          {d.detail.type === 'directory' ? (
+          {target ? null : d.detail.type === 'directory' ? (
             <label className="ui-field">
               Local folder path
               <input
@@ -3591,8 +4008,10 @@ function Decision({ decision: d, fail }: any) {
             </label>
           )}
           <p className="caption">
-            Granting access sets this agent’s working folder. Its next run will use the folder.
-            GitHub uses Git credentials already configured on this machine.
+            {d.detail.type === 'directory'
+              ? 'Git folders are opened as a separate copy, so your uncommitted work is safe.'
+              : 'Copied using this computer’s GitHub sign-in.'}{' '}
+            You won’t be asked again. Remove it any time in the agent’s permissions.
           </p>
         </div>
       ) : (
@@ -3601,25 +4020,48 @@ function Decision({ decision: d, fail }: any) {
           <pre>{JSON.stringify(d.detail, null, 2)}</pre>
         </details>
       )}
+      {d.failure && !busy && (
+        <p className="decision-failure" role="alert">
+          {d.failure}
+        </p>
+      )}
       <div className="form-actions">
-        <button className="secondary" disabled={busy} onClick={() => void resolve(false)}>
-          Decline
+        <button className="secondary" disabled={!!busy} onClick={() => void resolve(false)}>
+          {signIn || apiKey ? 'Not now' : 'Decline'}
         </button>
+        {form && d.detail.local && (
+          <button className="secondary" disabled={!!busy} onClick={() => void resolve(true, true)}>
+            {busy === 'task' ? 'Submitting…' : 'Allow for this task'}
+          </button>
+        )}
         <button
           className="primary"
           disabled={
-            busy ||
-            (d.kind === 'workspace_access' &&
+            !!busy ||
+            (apiKey && !keyValue.trim()) ||
+            (access && !target &&
               !(d.detail.type === 'directory' ? projectPath.trim() : projectRepo.trim()))
           }
-          onClick={() => void resolve(true)}
+          onClick={() => void (apiKey ? saveKey() : resolve(true))}
         >
-          {d.kind === 'question'
+          {busy === 'allow' && apiKey
+            ? 'Saving…'
+            : apiKey
+            ? 'Save key'
+            : busy === 'allow' && signIn
+            ? 'Waiting for you to close the window…'
+            : signIn
+            ? 'Open sign-in window'
+            : busy === 'allow' && (access || form)
+            ? form ? 'Submitting…' : d.detail.type === 'directory' ? 'Opening…' : 'Copying…'
+            : d.kind === 'question'
             ? 'Reply'
-            : d.kind === 'workspace_access'
-              ? d.detail.type === 'directory'
-                ? 'Grant folder access'
-                : 'Clone and grant access'
+            : access
+              ? d.failure
+                ? 'Try again'
+                : 'Allow access'
+              : form
+                ? 'Submit once'
               : d.kind === 'desktop_control'
                 ? 'Allow for 5 minutes'
                 : 'Allow this action'}
@@ -3640,7 +4082,19 @@ function DelegationField({ enabled = false }: { enabled?: boolean }) {
     </div>
   );
 }
-function AddEmployee({ providers, onClose, onCreated }: any) {
+function AddEmployee({ providers: knownProviders, onClose, onCreated }: any) {
+  // Sign-in may have changed since the app loaded, for example during setup. Check again.
+  const [providers, setProviders] = useState<any[]>(knownProviders || []);
+  const chosen = useRef(false);
+  useEffect(() => {
+    let live = true;
+    void api('/providers')
+      .then((fresh) => live && setProviders(fresh))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const pending = useRef(false);
   const created = useRef<{ id: string; dmId: string } | null>(null);
   const [creationStage, setCreationStage] = useState<'idle' | 'creating' | 'opening'>('idle');
@@ -3656,11 +4110,16 @@ function AddEmployee({ providers, onClose, onCreated }: any) {
   const [inviteStatus, setInviteStatus] = useState('');
   const [inviteBusy, setInviteBusy] = useState(false);
   const [inviteError, setInviteError] = useState('');
+  const [template, setTemplate] = useState<AgentTemplate | null>(null);
   const [kind, setKind] = useState('agent'),
     [harness, setHarness] = useState(
-      providers?.find((p: ProviderInfo & { isDefault?: boolean }) => p.isDefault)?.harness || 'codex',
+      knownProviders?.find((p: ProviderInfo & { isDefault?: boolean }) => p.isDefault)?.harness || 'codex',
     ),
     [invite, setInvite] = useState('');
+  useEffect(() => {
+    const preferred = providers?.find((p: ProviderInfo & { isDefault?: boolean }) => p.isDefault)?.harness;
+    if (preferred && !chosen.current) setHarness(preferred);
+  }, [providers]);
   return (
     <Modal title="Add employee" onClose={onClose} busy={creating} className="add-employee-dialog">
       <div className="add-employee-body">
@@ -3678,6 +4137,10 @@ function AddEmployee({ providers, onClose, onCreated }: any) {
           </button>
         </div>
         {kind === 'human' ? (
+          <div className="ui-stack">
+          <FriendsInvite onJoined={() => void onCreated('')} />
+          <details className="same-workspace-invite">
+            <summary>Or invite someone to use this workspace</summary>
           <div className="ui-stack invite-content">
             <p>
               Invite a trusted colleague. They’ll have their own identity and private conversations.
@@ -3738,6 +4201,8 @@ function AddEmployee({ providers, onClose, onCreated }: any) {
               </p>
             )}
           </div>
+          </details>
+          </div>
         ) : (
           <form
             id="create-agent-form"
@@ -3763,6 +4228,13 @@ function AddEmployee({ providers, onClose, onCreated }: any) {
                     canDelegate: f.has('canDelegate'),
                   });
                 setCreationStage('opening');
+                // The suggested request waits in the composer; nothing is sent.
+                if (template)
+                  await api(
+                    `/conversations/${created.current!.dmId}/draft`,
+                    { text: template.starter, attachments: [] },
+                    'PUT',
+                  ).catch(() => {});
                 await onCreated(created.current!.dmId);
               } catch (e: any) {
                 setCreationError(
@@ -3776,21 +4248,44 @@ function AddEmployee({ providers, onClose, onCreated }: any) {
               }
             }}
           >
+            <fieldset className="template-grid" aria-label="Ready-made agents">
+              {agentTemplates.map((t) => (
+                <button
+                  type="button"
+                  key={t.id}
+                  aria-pressed={template?.id === t.id}
+                  onClick={() => setTemplate(template?.id === t.id ? null : t)}
+                >
+                  <strong>{t.name}</strong>
+                  <small>{t.summary}</small>
+                </button>
+              ))}
+            </fieldset>
+            <p className="caption">
+              Pick a ready-made agent or fill in your own. You can change anything before creating it.
+            </p>
             <label>
               Name
-              <input name="name" required autoFocus placeholder="Ada" />
+              <input name="name" required autoFocus placeholder="Ada" key={'n' + template?.id} defaultValue={template?.name} />
             </label>
             <label>
               Role
-              <input name="role" placeholder="What will they help with?" />
+              <input name="role" placeholder="What will they help with?" key={'r' + template?.id} defaultValue={template?.role} />
             </label>
             <label>
               Harness
-              <select value={harness} onChange={(e) => setHarness(e.target.value)}>
+              <select
+                value={harness}
+                onChange={(e) => {
+                  chosen.current = true;
+                  setHarness(e.target.value);
+                }}
+              >
                 {Object.entries(names).map(([id, label]) => {
                   const info = providers?.find((p: ProviderInfo) => p.harness === id);
+                  const anyConnected = providers?.some((p: ProviderInfo) => p.authenticated === true);
                   return (
-                    <option key={id} value={id}>
+                    <option key={id} value={id} disabled={anyConnected && info?.authenticated === false}>
                       {label}
                       {(info as any)?.isDefault ? ' (default)' : ''}
                       {info?.authenticated === false ? ' — not connected' : ''}
@@ -3805,7 +4300,7 @@ function AddEmployee({ providers, onClose, onCreated }: any) {
             </label>
             <label>
               Instructions
-              <textarea name="instructions" rows={3} placeholder="How should this employee work?" />
+              <textarea name="instructions" rows={3} placeholder="How should this employee work?" key={'i' + template?.id} defaultValue={template?.instructions} />
             </label>
             <DelegationField />
           </form>
@@ -3958,7 +4453,13 @@ function EditEmployee({ employee: e, providers, humans, onClose, done, onManage 
             allowance.
           </p>
           {humans.filter((h: any) => h.id !== e.ownerId).length === 0 && (
-            <p className="caption">Add a human to your workspace to share access.</p>
+            <p className="caption">Add a friend in Add employee → Human to share this agent.</p>
+          )}
+          {humans.some((h: any) => h.role === 'remote') && (
+            <p className="caption">
+              Friends ask from their own Abralo. The agent works on your computer, in a separate
+              folder, and you approve each request unless you choose Always allow.
+            </p>
           )}
           {humans
             .filter((h: any) => h.id !== e.ownerId)
@@ -3974,6 +4475,7 @@ function EditEmployee({ employee: e, providers, humans, onClose, done, onManage 
                   }
                 />
                 {h.name}
+                {h.role === 'remote' && <span className="caption"> · Friend</span>}
               </label>
             ))}
         </fieldset>
@@ -4172,11 +4674,20 @@ function ProviderLogin({
     [method, setMethod] = useState<any>(null),
     [authorization, setAuthorization] = useState<any>(null),
     [waiting, setWaiting] = useState(false),
+    [opening, setOpening] = useState(false),
     [showCode, setShowCode] = useState(false),
-    [stalled, setStalled] = useState(false);
+    [stalled, setStalled] = useState(false),
+    [keyForm, setKeyForm] = useState(false),
+    [keyBusy, setKeyBusy] = useState(false);
+  const usesKey = provider?.authMethod === 'api_key';
+  const canUseKey = harness !== 'opencode' && provider?.installed !== false;
+  const keyVendor = harness === 'claude' ? 'Anthropic' : 'OpenAI';
   const connected = provider?.authenticated === true;
   const unknown = provider?.authenticated == null;
   const unavailable = provider?.installed === false;
+  const signInUrl = info?.authUrl || info?.verificationUrl;
+  // Guards against a second click landing before the button re-renders disabled.
+  const openingRef = useRef(false);
   async function refreshStatus() {
     try {
       await refresh(harness);
@@ -4185,16 +4696,23 @@ function ProviderLogin({
     }
   }
   async function startSignIn() {
+    if (openingRef.current) return;
+    openingRef.current = true;
+    setOpening(true);
     setShowCode(false);
     setStalled(false);
     try {
       const result = await api(`/providers/${harness}/login`, {});
       setInfo(result);
       if (harness !== 'opencode') setWaiting(true);
+      // Exactly one side opens the page: the provider's own CLI, or Abralo.
       const url = result?.authUrl || result?.verificationUrl;
-      if (url) window.open(url, '_blank', 'noopener');
+      if (url && !result.opensBrowser) window.open(url, '_blank', 'noopener');
     } catch (e: any) {
       fail(e.message);
+    } finally {
+      openingRef.current = false;
+      setOpening(false);
     }
   }
   // While a sign-in is in progress, notice completion without a manual check.
@@ -4255,9 +4773,9 @@ function ProviderLogin({
       </p>
       )}
       <div className="account-card-actions">
-        {!connected && !unavailable && (
-          <button className={bare ? 'primary' : 'secondary'} onClick={startSignIn}>
-            {waiting || stalled ? 'Start again' : 'Sign in'}
+        {!connected && !unavailable && !usesKey && (
+          <button className={bare ? 'primary' : 'secondary'} disabled={opening} onClick={startSignIn}>
+            {opening ? 'Opening…' : waiting || stalled ? 'Start again' : 'Sign in'}
           </button>
         )}
         {connected && !isDefault && onMakeDefault && (
@@ -4268,15 +4786,81 @@ function ProviderLogin({
         <button className="quiet-button" disabled={checking} onClick={refreshStatus}>
           {checking ? 'Checking…' : unknown ? 'Check status' : 'Refresh'}
         </button>
+        {canUseKey && !keyForm && (
+          <button type="button" className="quiet-button" onClick={() => setKeyForm(true)}>
+            {usesKey ? 'Change API key' : 'Use an API key'}
+          </button>
+        )}
       </div>
+      {canUseKey && keyForm && (
+        <form
+          aria-label={`${names[harness]} API key`}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const form = e.currentTarget;
+            setKeyBusy(true);
+            try {
+              await api(`/providers/${harness}/api-key`, { key: new FormData(form).get('key'), billingConsent: true }, 'PUT');
+              setKeyForm(false);
+              setWaiting(false);
+              setInfo(null);
+              await refresh(harness);
+              onConnected?.();
+            } catch (e: any) {
+              fail(e.message);
+            } finally {
+              setKeyBusy(false);
+            }
+          }}
+        >
+          <label>
+            {keyVendor} API key
+            <input name="key" type="password" autoComplete="off" required maxLength={400} autoFocus />
+          </label>
+          <p className="quiet">
+            Use a separate key with a spending limit. It is encrypted on this device and replaces your
+            subscription for {names[harness]} agents in Abralo.
+          </p>
+          <label className="check-label">
+            <input type="checkbox" required /> I understand {keyVendor} bills this key by use.
+          </label>
+          <div className="account-card-actions">
+            <button className="primary" disabled={keyBusy}>{keyBusy ? 'Checking key…' : 'Save API key'}</button>
+            <button type="button" className="quiet-button" disabled={keyBusy} onClick={() => setKeyForm(false)}>
+              Cancel
+            </button>
+            {usesKey && (
+              <button
+                type="button"
+                className="quiet-button"
+                disabled={keyBusy}
+                onClick={async () => {
+                  setKeyBusy(true);
+                  try {
+                    await api(`/providers/${harness}/api-key`, undefined, 'DELETE');
+                    setKeyForm(false);
+                    await refresh(harness);
+                  } catch (e: any) {
+                    fail(e.message);
+                  } finally {
+                    setKeyBusy(false);
+                  }
+                }}
+              >
+                Remove API key
+              </button>
+            )}
+          </div>
+        </form>
+      )}
       {info?.message && <p>{info.message}</p>}
       {info?.userCode && <code>{info.userCode}</code>}
-      {(info?.authUrl || info?.verificationUrl) && (
+      {signInUrl && !info.opensBrowser && (
         <a
           className="primary account-sign-in-link"
           target="_blank"
           rel="noreferrer"
-          href={info.authUrl || info.verificationUrl}
+          href={signInUrl}
         >
           Open {names[harness]} sign-in
         </a>
@@ -4284,6 +4868,21 @@ function ProviderLogin({
       {waiting && (
         <p role="status" className="quiet account-waiting">
           Waiting for you to finish in the browser. This updates by itself.
+          {signInUrl && info.opensBrowser && (
+            <>
+              {' '}
+              {/* This route ends on a code, so ask for it straight away. */}
+              <a
+                className="account-fallback-link"
+                target="_blank"
+                rel="noreferrer"
+                href={signInUrl}
+                onClick={() => setShowCode(true)}
+              >
+                Browser didn’t open?
+              </a>
+            </>
+          )}
           {!showCode && harness === 'claude' && (
             <>
               {' '}
@@ -4584,6 +5183,31 @@ function ServerOrigin({ server }: { server: any }) {
     </p>
   );
 }
+function DeclinedNote({ text, onUndo, fail }: { text: string; onUndo: () => Promise<any>; fail: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="declined-note" role="status">
+      <span>{text}</span>
+      <button
+        type="button"
+        className="quiet-button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await onUndo();
+          } catch (e: any) {
+            fail(e.message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Undo
+      </button>
+    </div>
+  );
+}
 function ConnectionRow({ connection: c, fail, variant }: any) {
   const page = variant === 'page';
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
@@ -4603,7 +5227,9 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
   const server = c.data?.server;
   const [keyForm, setKeyForm] = useState(false);
   const needsKey =
-    c.state !== 'ready' && !c.data?.reuseId && (detail?.requiresApiKey || keyForm || server?.auth === 'api_key');
+    c.state !== 'ready' &&
+    !c.data?.reuseId &&
+    (detail?.requiresApiKey || keyForm || server?.auth === 'api_key' || c.data?.expired === 'key');
   useEffect(() => {
     if (detail) card.current?.scrollIntoView({ block: 'nearest' });
   }, [detail]);
@@ -4699,7 +5325,7 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
           ? ['idle', 'Disconnected']
           : c.data?.reuseId
             ? ['attention', 'Needs your OK']
-            : ['attention', 'Needs sign-in'];
+            : ['attention', c.data?.expired ? 'Sign-in expired' : 'Needs sign-in'];
   const pageSubtitle =
     c.state === 'ready'
       ? [
@@ -4708,6 +5334,10 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
         ]
           .filter(Boolean)
           .join(' · ')
+      : c.data?.expired && c.state !== 'ready'
+        ? c.data.expired === 'key'
+          ? `${name} rejected its saved API key. Enter a new key${c.data.employeeName ? ` and ${c.data.employeeName} will carry on` : ''}.`
+          : `Your ${name} sign-in expired. Sign in again${c.data.employeeName ? ` and ${c.data.employeeName} will carry on` : ''}.`
       : c.data?.reuseId
         ? `${c.data.employeeName || 'An employee'} would like to use your ${c.data.accountLabel || name} account.`
         : choosing
@@ -4717,6 +5347,19 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
             : c.data?.employeeName
               ? `${c.data.employeeName} is waiting for ${name}.`
               : `Sign in to finish connecting ${name}.`;
+  // A declined request folds into one quiet line where it was, with Undo.
+  if (!page && c.data?.declined && c.state !== 'ready')
+    return (
+      <DeclinedNote
+        text={
+          c.data.declined.block
+            ? `You chose not to allow ${serviceName}. Employees won't ask for it again.`
+            : `You declined ${serviceName} for now.`
+        }
+        onUndo={() => api(`/connections/${c.id}/decline`, undefined, 'DELETE')}
+        fail={fail}
+      />
+    );
   const Wrapper: any = page ? 'li' : 'div';
   return (
     <Wrapper
@@ -4797,7 +5440,9 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
           {c.state === 'ready'
             ? 'Connected'
             : c.state === 'awaiting_authorization'
-              ? 'Needs sign-in'
+              ? c.data?.expired
+                ? 'Sign-in expired'
+                : 'Needs sign-in'
               : choosing && c.data?.lastError
                 ? 'Same account'
                 : c.state.replaceAll('_', ' ').replace(/^./, (v: string) => v.toUpperCase())}
@@ -4821,7 +5466,10 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
           </div>
         </div>
       )}
-      {!page && c.state !== 'ready' && (c.data?.reason || choosing) && (
+      {!page && c.state !== 'ready' && c.data?.expired && (
+        <p className="connection-reason">{pageSubtitle}</p>
+      )}
+      {!page && c.state !== 'ready' && !c.data?.expired && (c.data?.reason || choosing) && (
         <p className="connection-reason">
           {c.data.employeeName || 'Your employee'} needs{' '}
           {choosing ? `a different ${serviceName} account` : name}
@@ -5023,7 +5671,9 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
                 ? 'Try again'
                 : choosing
                   ? `Sign in to another ${serviceName} account`
-                  : `Sign in to ${name}`}
+                  : c.data?.expired
+                    ? `Sign in to ${name} again`
+                    : `Sign in to ${name}`}
         </button>
       )}
       {c.state === 'ready' && renaming && (
@@ -5095,6 +5745,27 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
             Disconnect
           </button>
         </>
+      )}
+      {!page && c.state !== 'ready' && c.state !== 'granted' && detail?.state !== 'granted' && (
+        <div className="decline-actions">
+          <button
+            type="button"
+            className="quiet-button"
+            disabled={busy}
+            onClick={() => api(`/connections/${c.id}/decline`, { block: false }).catch((e) => fail(e.message))}
+          >
+            Not now
+          </button>
+          <button
+            type="button"
+            className="quiet-button"
+            disabled={busy}
+            title={`Employees won't ask for ${serviceName} again. You can allow it later on the Connections page.`}
+            onClick={() => api(`/connections/${c.id}/decline`, { block: true }).catch((e) => fail(e.message))}
+          >
+            Don't allow {serviceName}
+          </button>
+        </div>
       )}
       </div>
     </Wrapper>
@@ -5188,7 +5859,23 @@ function ConnectionsView({ revision, fail, employees = [] }: any) {
   const [addName, setAddName] = useState('');
   const [addBusy, setAddBusy] = useState(false);
   const [addNote, setAddNote] = useState<{ error?: string; message?: string } | null>(null);
-  const loadItems = () => api('/connections').then(setItems);
+  const [blocked, setBlocked] = useState<{ service: string; label: string; publisher?: string }[]>([]);
+  const loadBlocked = () => api('/connections/blocked').then(setBlocked).catch(() => {});
+  const [keys, setKeys] = useState<any[]>([]);
+  const loadKeys = () => api('/keys').then(setKeys).catch(() => {});
+  useEffect(() => {
+    void loadBlocked();
+    void loadKeys();
+    const listener = (e: Event) => {
+      if ((e as CustomEvent).detail?.type === 'keys.changed') void loadKeys();
+    };
+    window.addEventListener('workspace-event', listener);
+    return () => window.removeEventListener('workspace-event', listener);
+  }, []);
+  const loadItems = () => {
+    void loadBlocked();
+    return api('/connections').then(setItems);
+  };
   async function loadProviders(check?: string) {
     setChecking(check || 'all');
     try {
@@ -5263,7 +5950,7 @@ function ConnectionsView({ revision, fail, employees = [] }: any) {
     }
   }
   const visible = items.filter((c) => c.state !== 'granted');
-  const waitingServices = visible.filter((c) => c.state !== 'ready');
+  const waitingServices = visible.filter((c) => c.state !== 'ready' && !c.data?.declined);
   const services = visible
     .filter((c) => c.state === 'ready')
     .sort((a, b) =>
@@ -5379,6 +6066,63 @@ function ConnectionsView({ revision, fail, employees = [] }: any) {
           </p>
         )}
       </Section>
+      {keys.length > 0 && (
+        <Section
+          id="connections-keys"
+          label="API keys"
+          count={keys.length}
+          footnote="Employees never see these keys. Abralo adds each one only to requests for its own sites."
+        >
+          <List label="API keys">
+            {keys.map((k) => (
+              <Row
+                key={k.id}
+                mark={<ServiceMark service={k.service.toLowerCase()} name={k.service} />}
+                title={k.service}
+                subtitle={`Used with ${k.hosts.join(', ')} · ${k.lastUsedAt ? 'last used ' + new Date(k.lastUsedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'not used yet'}`}
+                actions={
+                  <button
+                    className="quiet-button"
+                    onClick={() =>
+                      api(`/keys/${k.id}`, undefined, 'DELETE')
+                        .then(loadKeys)
+                        .catch((e: any) => fail(e.message))
+                    }
+                  >
+                    Remove
+                  </button>
+                }
+              />
+            ))}
+          </List>
+        </Section>
+      )}
+      {blocked.length > 0 && (
+        <Section id="connections-blocked" label="Not allowed">
+          <List label="Not allowed">
+            {blocked.map((b) => (
+              <Row
+                key={b.service}
+                mark={<ServiceMark service={b.service} name={b.label} />}
+                title={b.label}
+                subtitle={`Employees won't ask for this${b.publisher ? ` · run by ${b.publisher}` : ''}`}
+                actions={
+                  <button
+                    className="quiet-button"
+                    onClick={() =>
+                      api(`/connections/blocked/${encodeURIComponent(b.service)}`, undefined, 'DELETE')
+                        .then((v: any) => setBlocked(v.blocked))
+                        .catch((e: any) => fail(e.message))
+                    }
+                  >
+                    Allow again
+                  </button>
+                }
+              />
+            ))}
+          </List>
+        </Section>
+      )}
       <Section id="connections-permissions" label="Permissions">
         <List label="Permissions">
           <Switch
@@ -5680,98 +6424,25 @@ function UsageView({ employees = [], onOpenConnections, avatar }: any) {
     </Page>
   );
 }
-function Schedules({ workspace: w, fail }: any) {
-  const [items, setItems] = useState<any[]>([]);
-  const load = () => api('/schedules').then(setItems);
-  useEffect(() => {
-    void load();
-  }, []);
-  return (
-    <>
-      <p className="quiet">
-        Work runs while this host is awake, even with the browser closed. A missed repeat runs once
-        when the host returns.
-      </p>
-      {items.map((s) => (
-        <div className="inline-card" key={s.id}>
-          <p>{s.prompt}</p>
-          <small>
-            {new Date(s.next_at).toLocaleString()} ·{' '}
-            {s.interval_minutes ? 'every ' + s.interval_minutes + ' minutes' : 'once'}
-          </small>
-          <button
-            className="secondary"
-            onClick={async () => {
-              await api('/schedules/' + s.id, { enabled: !s.enabled }, 'PATCH');
-              await load();
-            }}
-          >
-            {s.enabled ? 'Pause' : 'Enable'}
-          </button>
-          <button
-            className="quiet-button"
-            onClick={async () => {
-              await api('/schedules/' + s.id, undefined, 'DELETE');
-              await load();
-            }}
-          >
-            Remove
-          </button>
-        </div>
-      ))}
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const form = e.currentTarget,
-            f = new FormData(form),
-            employee = w.employees.find((a: any) => a.id === f.get('employee'));
-          try {
-            await api('/schedules', {
-              employeeId: employee.id,
-              conversationId: employee.dmId,
-              prompt: f.get('prompt'),
-              nextAt: new Date(String(f.get('next'))).toISOString(),
-              intervalMinutes: f.get('repeat') ? Number(f.get('repeat')) : null,
-            });
-            form.reset();
-            await load();
-          } catch (e: any) {
-            fail(e.message);
-          }
-        }}
-      >
-        <label>
-          Employee
-          <select name="employee" required>
-            {w.employees.map((e: any) => (
-              <option key={e.id} value={e.id}>
-                {e.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Task
-          <textarea name="prompt" required />
-        </label>
-        <label>
-          First run
-          <input type="datetime-local" name="next" required />
-        </label>
-        <label>
-          Repeat every (minutes, empty for once)
-          <input name="repeat" type="number" min="1" />
-        </label>
-        <button className="primary">Schedule work</button>
-      </form>
-    </>
-  );
-}
 function PermissionMenu({ employee, fail }: any) {
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
+  const [grants, setGrants] = useState<any[]>([]);
+  const loadGrants = () =>
+    api(`/employees/${employee.id}/access`).then(setGrants).catch(() => setGrants([]));
+  const removeGrant = async (id: string) => {
+    setBusy(true);
+    try {
+      await api(`/employees/${employee.id}/access/${id}`, undefined, 'DELETE');
+      await loadGrants();
+    } catch (e: any) {
+      fail(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const mode = employee.permissionMode || 'auto';
   const choices = [
     { id: 'auto', label: 'Auto', detail: 'Use the provider’s built-in safeguards.' },
@@ -5794,6 +6465,7 @@ function PermissionMenu({ employee, fail }: any) {
     const r = trigger.current!.getBoundingClientRect();
     menu.current!.style.right = Math.max(12, innerWidth - r.right) + 'px';
     menu.current!.style.bottom = innerHeight - r.top + 8 + 'px';
+    void loadGrants();
     menu.current!.showPopover();
     menu.current?.querySelector<HTMLButtonElement>(`[data-mode="${mode}"]`)?.focus();
   };
@@ -5876,6 +6548,28 @@ function PermissionMenu({ employee, fail }: any) {
             {c.id === mode && <Check size={16} />}
           </button>
         ))}
+        {grants.length > 0 && (
+          <div className="access-grants" role="group" aria-label="Approved folders">
+            <div className="permission-menu-heading">Approved folders</div>
+            {grants.map((g) => (
+              <div className="access-grant" key={g.id}>
+                <span title={g.path}>
+                  {g.label}
+                  {!g.available && <small> Not found</small>}
+                </span>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  aria-label={`Remove access to ${g.label}`}
+                  disabled={busy}
+                  onClick={() => void removeGrant(g.id)}
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </>
   );
@@ -5905,7 +6599,7 @@ function UpdatePreparationStatus() {
   </section>;
 }
 
-function SettingsPanel({ workspace: w, onClose, refresh, onMemorySource, fail, initialTab = 'general' }: any) {
+function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySource, fail, initialTab = 'general' }: any) {
   const [notificationStatus, setNotificationStatus] = useState('');
   const [notificationInfo, setNotificationInfo] = useState<any>(null);
   const [startup, setStartup] = useState<any>(null);
@@ -5989,7 +6683,7 @@ function SettingsPanel({ workspace: w, onClose, refresh, onMemorySource, fail, i
               key={t}
               onClick={() => setTab(t)}
             >
-              {t === 'accounts' ? 'providers' : t}
+              {t === 'accounts' ? 'providers' : t === 'schedules' ? 'routines' : t}
             </button>
           ))}
         </nav>
@@ -6133,7 +6827,7 @@ function SettingsPanel({ workspace: w, onClose, refresh, onMemorySource, fail, i
               <ProviderSection fail={setSettingsError} />
             </>
           ) : tab === 'schedules' ? (
-            <Schedules workspace={w} fail={setSettingsError} />
+            <RoutinesView workspace={w} onAsk={onAddAgent} />
           ) : tab === 'notifications' ? (
             <div className="ui-stack notification-settings">
               <p>Get an alert when someone replies or mentions you.</p>

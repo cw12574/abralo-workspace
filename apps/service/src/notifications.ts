@@ -1,6 +1,7 @@
 import webpush from 'web-push';
 import { z } from 'zod';
 import { ApiError, Store, uid } from './store.js';
+import { attentionNotification } from './attention-notification.js';
 import {
   nativeNotificationsAvailable,
   prepareNativeNotifications,
@@ -74,14 +75,16 @@ export async function registerNotifications(app: any, s: Store) {
     }
     return { ok: true };
   });
+  // A delivery still in flight at shutdown must not touch the closed database.
   const sendBrowserPush = (event: any, prefs: any) => {
+    if (!s.db.open) return;
     let attempted = false;
     for (const row of s.all('SELECT * FROM subscriptions WHERE user_id=?', event.userId)) {
       attempted = true;
       const payload = {
         id: event.payload.id,
         title: event.payload.authorName,
-        body: prefs.privatePreview ? 'You have a new message.' : event.payload.text.slice(0, 160),
+        body: prefs.privatePreview ? 'You have a new message.' : event.payload.text.slice(0, 200),
         conversationId: event.conversationId,
         threadId: event.payload.threadId,
         silent: !prefs.sound,
@@ -92,6 +95,7 @@ export async function registerNotifications(app: any, s: Store) {
           topic: 'msg-' + event.payload.id.replace(/-/g, '').slice(0, 28),
         })
         .catch((e: any) => {
+          if (!s.db.open) return;
           if (e.statusCode === 404 || e.statusCode === 410)
             s.run('DELETE FROM subscriptions WHERE id=?', row.id);
           s.set('notifications.delivery.' + event.userId, {
@@ -155,19 +159,9 @@ export async function registerNotifications(app: any, s: Store) {
       source.type === 'proposal.created' ||
       (source.type === 'connection.action' && source.payload.state === 'awaiting_approval')
     ) {
-      const run =
-        source.payload.runId &&
-        s.one('SELECT employee_id FROM runs WHERE id=?', source.payload.runId);
       event = {
         ...source,
-        payload: {
-          id: source.payload.id,
-          authorName: run ? s.employee(run.employee_id)?.name || 'Abralo' : 'Abralo',
-          text:
-            source.type === 'decision.created' && source.payload.kind === 'question'
-              ? 'Needs your input.'
-              : 'Needs your approval.',
-        },
+        payload: { id: source.payload.id, ...attentionNotification(s, source) },
       };
       required = true;
     } else if (source.type === 'notification.message') {
@@ -203,7 +197,7 @@ export async function registerNotifications(app: any, s: Store) {
             title: event.payload.authorName,
             body: prefs.privatePreview
               ? 'You have a new message.'
-              : event.payload.text.slice(0, 160),
+              : event.payload.text.slice(0, 200),
             sound: !!prefs.sound,
           },
           () => {
@@ -212,7 +206,7 @@ export async function registerNotifications(app: any, s: Store) {
           },
         )
           .then(() => {
-            if (!failed)
+            if (!failed && s.db.open)
               s.set('notifications.delivery.' + event.userId, {
                 channel: 'windows',
                 at: Date.now(),
