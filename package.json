@@ -65,7 +65,11 @@
       "better-sqlite3",
       "esbuild",
       "opencode-ai"
-    ]
+    ],
+    "overrides": {
+      "cross-spawn@>=7.0.0 <7.1.2": "7.1.2",
+      "minimatch@>=11.0.6 <11.0.10": "11.0.10"
+    }
   },
   "files": [
     "dist",
