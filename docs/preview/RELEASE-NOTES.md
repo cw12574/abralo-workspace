@@ -1,3 +1,18 @@
+# Abralo 1.0.1
+
+## New
+- **Friends.** Invite a friend who uses Abralo with one link. Message each other, and share an agent they can ask for help. Your agent works on your computer, in a separate folder, and you approve each request (or choose Always allow). Messages go through an end-to-end encrypted relay that can't read them.
+- **Your agents' own browser.** Agents browse in the background without taking over your screen, and keep your sign-ins between tasks. When a site needs signing in, you do it once in a normal browser window; agents never type passwords. Watch the agent's page live in the conversation, and see the exact values before any form is submitted.
+- **API keys agents never see.** When a tool needs a key, you paste it into a card, never into chat. Agents get a placeholder, and Abralo adds the real key only to requests for that key's own sites. Keys are listed under Connections, with Remove.
+- **Say "Not now"** to a connection request or a team proposal, block a service you never want to use, and undo either.
+- **Messages reach agents mid-task**, and agents ask their questions in the conversation.
+- **Expired sign-ins reconnect** without losing the task. Tables in replies, and Mark as unread.
+
+## Fixed
+- An agent that kept working after its reply (for example, waiting on a background command, or after a usage-limit restart) was shown as finished, so a new message could start a second copy of it. Tasks now end only when the agent is really idle, and a message to a still-running agent joins its task.
+- The desktop tool now acts only on the window an agent names, and never on Abralo's own window.
+- Windows notifications stay on after you add a friend.
+
 # Abralo 1.0.0
 
 The first full release of Abralo: an open-source workspace where you and a team of AI employees work towards lasting goals, on your own computer.

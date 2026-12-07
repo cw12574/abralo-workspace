@@ -1,0 +1,129 @@
+.routine-list {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.routine-list > li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+}
+.routine-list > li.is-paused .routine-main {
+  opacity: 0.65;
+}
+.routine-main {
+  min-width: 0;
+  font-size: 13px;
+}
+.routine-main strong {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.routine-prompt {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.routine-main p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.routine-main .routine-result {
+  color: var(--ink);
+}
+.routine-main .routine-result span {
+  color: var(--muted);
+}
+.routine-main .routine-failing {
+  color: var(--red);
+}
+.routine-main details {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.routine-main summary {
+  cursor: pointer;
+}
+.routine-kind {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.routine-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+.routine-actions button {
+  min-height: 32px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.routine-empty {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 20px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.routine-empty p {
+  margin: 0;
+}
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.template-grid button {
+  justify-content: start;
+  justify-items: start;
+  display: grid;
+  gap: 2px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--ink);
+  text-align: left;
+}
+.template-grid button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.template-grid strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.template-grid small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+@media (max-width: 560px) {
+  .routine-list > li {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .template-grid {
+    grid-template-columns: 1fr;
+  }
+}

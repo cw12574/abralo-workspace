@@ -1,3 +1,4 @@
+import { employeeProvider } from './provider-default.js';
 import { z } from 'zod';
 import { EmployeeInput } from '../../../packages/contracts/src/index.js';
 import { Store, ApiError, hash, uid, now } from './store.js';
@@ -102,7 +103,8 @@ export function executeChiefAction(store: Store, b: Briefing, input: unknown, ru
       .filter((g) => g.conversationId === chief.dmId || g.leadAgentId === chief.id);
   if (d.name === 'read_goals')
     return {
-      goals: visibleGoals().map((g) => ({
+      // The Chief coordinates the whole team, so it sees every goal and its lead.
+      goals: goals.list(b.ownerId).map((g) => ({
         id: g.id,
         version: g.version,
         title: g.title,
@@ -177,8 +179,7 @@ export function executeChiefAction(store: Store, b: Briefing, input: unknown, ru
       EmployeeInput.parse({
         name: d.args.name,
         role: d.args.role,
-        harness: chief.harness,
-        model: chief.model,
+        ...employeeProvider(store, [chief.harness], chief.model),
         cwd: '',
         permissionMode: 'auto',
         instructions: '',

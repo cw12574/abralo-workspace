@@ -258,6 +258,42 @@ describe('goal continuation', () => {
     expect(f.store.all('SELECT * FROM goal_cycles')).toHaveLength(2);
   });
 
+  it('asks an unanswered question again at the next review interval, without stacking', async () => {
+    const f = fixture(),
+      goal = create(f);
+    adapter(f, (input) =>
+      f.runner.checkpoint(goal.id, f.store.one('SELECT * FROM runs WHERE id=?', input.id), {
+        outcome: 'needs_input',
+        summary: 'Two audiences identified',
+        question: 'Which audience should we prioritise?',
+        evidence: 'Interview findings',
+      }),
+    );
+    await drain(f);
+    f.runner.tick();
+    const asks = () => f.store.all("SELECT * FROM messages WHERE text LIKE '@Owner%'");
+    expect(asks()).toHaveLength(1);
+    const due = () => f.store.set('goal.remindAt.' + goal.id, new Date(Date.now() - 1000).toISOString());
+    // Not read yet: no second message on top of the first.
+    due();
+    f.runner.tick();
+    expect(asks()).toHaveLength(1);
+    // Read but not answered: the goal follows up once, then waits another interval.
+    f.store.run('UPDATE inbox SET seen=1 WHERE user_id=?', f.owner.id);
+    due();
+    f.runner.tick();
+    f.runner.tick();
+    expect(asks()).toHaveLength(2);
+    expect(asks()[1].text).toContain('Still waiting on your answer');
+    expect(asks()[1].text).toContain('Which audience should we prioritise?');
+    expect(Date.parse(f.store.setting('goal.remindAt.' + goal.id))).toBeGreaterThan(Date.now());
+    // Answered: no more follow-ups.
+    f.goals.reply(goal.id, f.owner.id, { answer: 'Small teams first' });
+    due();
+    f.runner.tick();
+    expect(asks()).toHaveLength(2);
+  });
+
   it('honours the rolling work allowance and does not repeatedly queue work', async () => {
     const f = fixture(),
       goal = create(f, { dailySessions: 1 });

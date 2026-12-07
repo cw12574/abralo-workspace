@@ -1,5 +1,5 @@
 import { EmployeeInput } from '../../../packages/contracts/src/index.js';
-import { savedDefaultProvider } from './provider-default.js';
+import { employeeProvider } from './provider-default.js';
 import { ApiError, Store } from './store.js';
 
 export function assignedGoal(store: Store, employeeId: string, except = '') {
@@ -54,8 +54,7 @@ export function staffGoal(
         name: 'Chief of Staff',
         canDelegate: true,
         role: 'Coordinate projects and make sure each has a dedicated lead.',
-        harness: people[0]?.harness || savedDefaultProvider(store) || 'codex',
-        model: people[0]?.model || '',
+        ...employeeProvider(store, [people[0]?.harness], people[0]?.model || ''),
       }),
     );
   if (!chief) store.set('workspace.chiefOfStaff.' + ownerId, coordinator.id);
@@ -69,8 +68,7 @@ export function staffGoal(
     EmployeeInput.parse({
       name,
       role: `Lead this project: ${title}`,
-      harness: coordinator.harness,
-      model: coordinator.model,
+      ...employeeProvider(store, [coordinator.harness], coordinator.model),
       cwd: '',
       permissionMode: 'auto',
       instructions:

@@ -302,12 +302,48 @@ small,
   margin-left: auto;
   font-size: 14px;
 }
+/* The list scrolls in the sidebar's own right margin: the 12px gutter replaces
+   that margin, so rows keep the header's width whether or not the list scrolls
+   and highlights never touch the bar. The thumb's 3px transparent border keeps
+   it clear of the resize handle on the sidebar's edge. Chromium ignores these
+   pseudo-elements once scrollbar-width or scrollbar-color is set, so those
+   standard properties are only for browsers without them. */
 .sidebar nav {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
+  margin: 0 -12px;
+  padding-left: 12px;
+  scrollbar-gutter: stable;
+}
+.sidebar nav::-webkit-scrollbar {
+  width: 12px;
+}
+.sidebar nav::-webkit-scrollbar-track {
+  margin: 4px 0;
+  background: transparent;
+}
+.sidebar nav::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.sidebar nav::-webkit-scrollbar-button {
+  display: none;
+}
+.sidebar nav::-webkit-scrollbar-thumb {
+  min-height: 40px;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 28%, transparent) padding-box;
+}
+.sidebar nav::-webkit-scrollbar-thumb:hover,
+.sidebar nav::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .sidebar nav {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
+  }
 }
 .nav-row {
   display: flex;
@@ -664,15 +700,27 @@ dialog.confirm-workspace-action {
   padding: 24px 0 8px;
   scrollbar-gutter: stable;
 }
+/* Floats over the bottom of the messages. As a row of its own it shrank the
+   scrolling area whenever it appeared, so the scrollbar's end jumped up and
+   down as you scrolled away from the latest message and back. */
 .jump-to-latest {
-  display: flex;
-  justify-content: center;
-  padding: var(--space-1) var(--space-4);
+  position: relative;
+  z-index: 3;
+  height: 0;
 }
 .jump-to-latest button {
+  position: absolute;
+  bottom: var(--space-2);
+  left: 50%;
+  transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--raised);
+  box-shadow: 0 4px 14px #0000001a;
 }
 .history-load-state {
   display: grid;
@@ -803,6 +851,45 @@ dialog.confirm-workspace-action {
   font-size: 10px;
   font-style: italic;
 }
+.message-versions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.message-version-step {
+  width: 22px;
+  min-height: 22px;
+  padding: 3px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.message-version-step:hover:not(:disabled) {
+  color: var(--ink);
+}
+.message-version-step:disabled {
+  opacity: 0.35;
+}
+.message-version-error {
+  padding: 2px 0 6px;
+}
+.resend-note {
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.resend-note p {
+  margin: 0;
+}
+.resend-note ul {
+  margin: 2px 0 4px;
+  padding-left: 18px;
+}
 .message-deleted {
   color: var(--muted);
   font-size: 13px;
@@ -854,6 +941,18 @@ dialog.confirm-workspace-action {
   min-height: 28px;
   padding: 4px 9px;
   font-size: 12px;
+}
+.message-editor-actions button {
+  white-space: nowrap;
+}
+@media (max-width: 560px) {
+  /* Phones have no keyboard shortcut to show; keep the actions on one line. */
+  .message-editor-footer > .quiet {
+    display: none;
+  }
+  .message-editor-footer {
+    justify-content: flex-end;
+  }
 }
 .prose {
   font-size: 14px;
@@ -1003,25 +1102,83 @@ dialog.confirm-workspace-action {
   line-height: 1.6;
   tab-size: 2;
 }
-.prose table {
-  border-collapse: collapse;
-  display: block;
-  overflow: auto;
+.prose .table-scroll {
   max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
   /* Tables need clear air above and below so they read as their own block. */
   margin: var(--space-4) 0 var(--space-5);
+}
+/* A soft fade says there is more to the right. */
+.prose .table-scroll.more-end {
+  mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+}
+.prose .table-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.prose table {
+  border-collapse: separate;
+  border-spacing: 0;
   font-variant-numeric: tabular-nums;
+  line-height: 1.5;
 }
 .prose td,
 .prose th {
-  border: 1px solid var(--line);
-  padding: 8px 14px;
+  max-width: 36ch;
+  padding: 10px var(--space-5) 10px 0;
+  border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
+  /* Words stay whole; only links, paths and code may break inside. */
+  overflow-wrap: break-word;
+}
+.prose td:last-child,
+.prose th:last-child {
+  padding-right: 0;
+}
+.prose tbody tr:last-child td {
+  border-bottom: 0;
 }
 .prose th {
-  background: var(--side);
-  font-weight: 600;
+  padding-top: 0;
+  padding-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  vertical-align: bottom;
+}
+.prose [data-wrap='short'] {
+  white-space: nowrap;
+}
+.prose td[data-wrap='words'] {
+  min-width: 16ch;
+}
+.prose td[data-wrap='anywhere'] {
+  min-width: 22ch;
+  overflow-wrap: anywhere;
+}
+/* The first column stays in view so each row keeps its name. */
+.prose .overflows :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  max-width: 18ch;
+  background: var(--paper);
+}
+.prose .overflows td:first-child:not([data-wrap='short']) {
+  min-width: 12ch;
+}
+.prose .more-start :is(td, th):first-child {
+  box-shadow: 1px 0 var(--line);
+}
+@media (max-width: 560px) {
+  .prose td,
+  .prose th {
+    max-width: 28ch;
+    padding-right: var(--space-4);
+  }
 }
 .prose ul,
 .prose ol {
@@ -1099,41 +1256,38 @@ dialog.confirm-workspace-action {
   color: var(--red);
 }
 
-.limit-wait-card {
-  display: grid;
-  gap: 6px;
-  width: min(100%, 480px);
-  padding: 11px 13px;
+.limit-wait {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: min(100%, 560px);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 10px;
   background: var(--raised);
 }
-.limit-wait-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.limit-wait .service-mark {
+  margin: 1px 2px;
+}
+.limit-wait-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.limit-wait-text strong {
   color: var(--ink);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
 }
-.limit-wait-detail {
-  padding-left: 16px;
+.limit-wait-text span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
+  line-height: 1.45;
 }
-.limit-resume-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: fit-content;
-  margin-top: 3px;
-  color: var(--ink);
-  font-size: 11px;
-  cursor: pointer;
-}
-.limit-resume-toggle input {
-  accent-color: var(--accent);
-  margin: 0;
+.limit-wait-action {
+  flex: none;
+  font-size: 13px;
 }
 /* The small square and offset pixel echo the agent portraits and sidebar status marks. */
 .run-status.state-running .run-status-mark::after,
@@ -1504,6 +1658,17 @@ dialog.confirm-workspace-action {
   font-size: 12px;
   color: var(--muted);
 }
+.composer-steer-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .composer-steer-hint {
+    display: none;
+  }
+}
 .composer-spacer {
   flex: 1;
 }
@@ -1743,13 +1908,85 @@ dialog.confirm-workspace-action {
   font-weight: 500;
   line-height: 1.5;
 }
+.decision .form-actions button {
+  white-space: nowrap;
+}
 .decision .form-actions {
+  flex-wrap: wrap;
   margin: 0;
   gap: 10px;
+}
+.decision-failure {
+  margin: 0;
+  color: var(--red);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.decision-address {
+  overflow-wrap: anywhere;
+}
+.access-grants {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.access-grant {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 12px;
+  font-size: 12px;
+}
+.permission-menu .access-grant > button {
+  flex: none;
+  width: auto;
+}
+.access-grant > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .decision details summary {
   color: var(--muted);
   font-size: 12px;
+}
+.proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.proposal-actions .quiet-button {
+  color: var(--muted);
+}
+.decline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+
+}
+.decline-actions .quiet-button {
+  color: var(--muted);
+}
+/* A declined request or proposal, folded to one line where it was. */
+.declined-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.declined-note .quiet-button {
+  min-height: 0;
+  padding: 2px 6px;
+  font-size: 13px;
 }
 .connection-row {
   display: flex;
@@ -3997,6 +4234,14 @@ dialog form > button {
 .account-waiting {
   margin: 0;
 }
+.account-fallback-link {
+  color: var(--muted);
+  padding: 0 4px;
+  text-decoration: none;
+}
+.account-fallback-link:hover {
+  text-decoration: underline;
+}
 
 .server-origin {
   margin: 0;
@@ -4029,4 +4274,136 @@ dialog form > button {
 .connection-row-body > .connection-account,
 .connection-action .connection-account {
   margin: 0;
+}
+
+/* Friends: another person's Abralo, linked through the relay. */
+.friend-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.presence-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--muted);
+  flex-shrink: 0;
+}
+.presence-dot.online {
+  background: var(--good);
+  border-color: var(--good);
+}
+.friend-thread-row {
+  padding-left: 30px;
+}
+.friend-thread-row .employee-name {
+  font-size: 13px;
+}
+.friend-request p {
+  margin: 0;
+}
+.friend-request .friend-request-text {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--line);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 160px;
+  overflow: auto;
+}
+.friend-request .proposal-actions {
+  flex-wrap: wrap;
+}
+.friends-join {
+  padding-top: var(--section-gap, 16px);
+  border-top: 1px solid var(--line);
+}
+.same-workspace-invite {
+  margin-top: var(--section-gap, 16px);
+}
+.same-workspace-invite > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+.same-workspace-invite[open] > summary {
+  margin-bottom: 12px;
+}
+
+/* The agent's background browser, live in the conversation. */
+.agent-browser {
+  display: grid;
+  gap: 8px;
+  max-width: 360px;
+  padding: 10px;
+}
+.agent-browser.large {
+  max-width: 100%;
+}
+.agent-browser-frame {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--paper);
+  cursor: zoom-in;
+}
+.agent-browser.large .agent-browser-frame {
+  cursor: zoom-out;
+}
+.agent-browser-frame img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  object-position: top;
+}
+.agent-browser-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+.agent-browser-meta strong {
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.agent-browser-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--good);
+  flex-shrink: 0;
+  animation: agent-browser-pulse 1.6s ease-in-out infinite;
+}
+@keyframes agent-browser-pulse {
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-browser-dot { animation: none; }
+}
+.decision-values {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 13px;
+}
+.decision-values > div {
+  display: grid;
+  grid-template-columns: minmax(80px, 30%) 1fr;
+  gap: 8px;
+}
+.decision-values dt {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.decision-values dd {
+  margin: 0;
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
 }

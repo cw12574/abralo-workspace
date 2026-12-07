@@ -11,6 +11,7 @@ import {
   killTree,
 } from '../../../../packages/host/src/index.js';
 import type { Adapter, RunInput, ProviderInfo } from '../../../../packages/contracts/src/index.js';
+import type { ProviderCredential } from '../provider-keys.js';
 import { providerLimitFromError } from './provider-limit.js';
 import type { SandboxPolicy } from '../../../../packages/contracts/generated/codex/v2/SandboxPolicy.js';
 import { APP_VERSION } from '../version.js';
@@ -23,15 +24,28 @@ export class CodexAdapter implements Adapter {
     { resolve: (x: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
   >();
   loadedThreads = new Set<string>();
+  /** The command environment each loaded thread was started with. */
+  threadEnv = new Map<string, string>();
   liveRuns = new Map<string, { threadId: string; turnId?: string; pending: string[] }>();
   events = new EventEmitter();
+  credential?: ProviderCredential;
   constructor(public binary?: Executable) {
     this.events.setMaxListeners(0);
   }
   async start() {
+    const problem = this.credential?.problem();
+    if (problem) throw new Error(problem);
     if (this.ready) return this.ready;
     this.ready = (async () => {
-      this.child = launch('codex', ['app-server', '--stdio'], {}, this.binary);
+      const apiKey = this.credential?.current()?.key;
+      // A saved key lives in this process's memory only: Codex must not write it to disk
+      // or replace the ChatGPT sign-in the user's own Codex uses.
+      const child = (this.child = launch(
+        'codex',
+        [...(apiKey ? ['-c', 'cli_auth_credentials_store="ephemeral"'] : []), 'app-server', '--stdio'],
+        {},
+        this.binary,
+      ));
       this.child.stderr.on('data', () => {});
       createInterface({ input: this.child.stdout }).on('line', (line) => {
         let m: any;
@@ -50,6 +64,8 @@ export class CodexAdapter implements Adapter {
         } else this.events.emit('message', m);
       });
       const fail = (e: Error) => {
+        // A replaced process must not tear down its successor.
+        if (this.child !== child) return;
         for (const p of this.pending.values()) {
           clearTimeout(p.timer);
           p.reject(e);
@@ -69,7 +85,17 @@ export class CodexAdapter implements Adapter {
         capabilities: { experimentalApi: true },
       });
       this.notify('initialized', {});
+      if (apiKey) await this.request('account/login/start', { type: 'apiKey', apiKey }, 20000);
     })();
+    const ready = this.ready;
+    // A failed start must not poison every later attempt.
+    ready.catch(() => {
+      if (this.ready !== ready) return;
+      const child = this.child;
+      this.ready = undefined;
+      this.child = undefined;
+      if (child?.pid) void killTree(child.pid);
+    });
     return this.ready;
   }
   request(method: string, params: any = {}, timeoutMs = 90000): Promise<any> {
@@ -93,6 +119,8 @@ export class CodexAdapter implements Adapter {
   private quota?: { value: any; at: number };
   private quotaPending?: Promise<any>;
   async readLimits() {
+    // API keys have no plan allowance.
+    if (this.credential?.current() || this.credential?.problem()) return null;
     if (this.quota && Date.now() - this.quota.at < 60000) return this.quota.value;
     if (this.quotaPending) return this.quotaPending;
     this.quotaPending = (async () => {
@@ -113,23 +141,30 @@ export class CodexAdapter implements Adapter {
         version: '',
         detail: 'Install Codex to connect your ChatGPT account.',
       };
+    const problem = this.credential?.problem();
+    if (problem)
+      return { harness: 'codex', installed: true, authenticated: false, authMethod: 'api_key', version: '', detail: problem };
     try {
       await this.start();
+      const apiKey = this.credential?.current();
       const [account, models, limits] = await Promise.all([
         this.request('account/read', { refreshToken: false }, 20000),
         this.models(),
-        this.readLimits(),
+        apiKey ? undefined : this.readLimits(),
       ]);
       return {
         harness: 'codex',
         installed: true,
-        authenticated: account.account?.type === 'chatgpt',
+        authenticated: account.account?.type === (apiKey ? 'apiKey' : 'chatgpt'),
+        ...(apiKey ? { authMethod: 'api_key' as const } : {}),
         version: 'App Server',
-        detail: account.account
+        detail: apiKey
+          ? 'OpenAI API key · billed by use'
+          : account.account
           ? `${account.account.type} · ${account.account.planType || 'Connected'}`
           : 'Sign in with ChatGPT',
         models,
-        accountKey: createHash('sha256').update(JSON.stringify([account.account?.type, account.account?.id || account.account?.email])).digest('hex'),
+        accountKey: apiKey ? 'key-' + apiKey.id : createHash('sha256').update(JSON.stringify([account.account?.type, account.account?.id || account.account?.email])).digest('hex'),
         limits,
       };
     } catch (e) {
@@ -192,10 +227,8 @@ export class CodexAdapter implements Adapter {
     }
     await this.start();
     const account = await this.request('account/read', { refreshToken: false });
-    if (account.account?.type !== 'chatgpt')
-      throw new Error(
-        'Sign in with ChatGPT. This employee is configured for subscription authentication.',
-      );
+    if (account.account?.type !== (this.credential?.current() ? 'apiKey' : 'chatgpt'))
+      throw new Error('Sign in with ChatGPT, or add an OpenAI API key in Settings.');
     const opts: any = {
       cwd: input.employee.cwd,
       model: input.employee.model || undefined,
@@ -211,10 +244,12 @@ export class CodexAdapter implements Adapter {
           ? 'danger-full-access'
           : 'workspace-write',
       developerInstructions: input.employee.instructions || undefined,
-      ...(input.tools?.workspace
+      ...(input.tools?.workspace || Object.keys(input.env || {}).length
         ? {
             config: {
-              mcp_servers: {
+              // API key placeholders and Abralo's key proxy, for the commands Codex runs.
+              ...(Object.keys(input.env || {}).length ? { shell_environment_policy: { set: input.env } } : {}),
+              mcp_servers: input.tools?.workspace ? {
                 workspace: {
                   url: input.tools.workspace.url,
                   http_headers: input.tools.workspace.headers,
@@ -223,7 +258,7 @@ export class CodexAdapter implements Adapter {
                   // when the native command policy is `never` (Full access).
                   default_tools_approval_mode: 'approve',
                 },
-              },
+              } : {},
             },
           }
         : {}),
@@ -238,13 +273,18 @@ export class CodexAdapter implements Adapter {
         ? { type: 'dangerFullAccess' }
         : {
             type: 'workspaceWrite',
-            writableRoots: [resolve(input.employee.cwd || process.cwd())],
+            writableRoots: [input.employee.cwd || process.cwd(), ...(input.directories || [])].map((path) => resolve(path)),
             networkAccess: false,
             excludeTmpdirEnvVar: false,
             excludeSlashTmp: false,
           };
     let prompt = input.prompt;
     let threadId: string;
+    // A newly saved API key changes the commands' environment, which only applies when a
+    // thread is resumed: reload the thread when it changes.
+    const envKey = JSON.stringify(input.env || {});
+    if (input.sessionId && this.threadEnv.get(input.sessionId) !== undefined && this.threadEnv.get(input.sessionId) !== envKey)
+      this.loadedThreads.delete(input.sessionId);
     if (input.sessionId && this.loadedThreads.has(input.sessionId)) {
       threadId = input.sessionId;
     } else if (input.sessionId) {
@@ -290,6 +330,7 @@ export class CodexAdapter implements Adapter {
     // Keep using the session already attached to this app-server process.
     // Resuming it again can block while trying to reopen its active writer.
     this.loadedThreads.add(threadId);
+    this.threadEnv.set(threadId, envKey);
     input.emit({ type: 'session', data: { id: threadId } });
     let turnId: string | undefined;
     let settled = false;
@@ -323,13 +364,14 @@ export class CodexAdapter implements Adapter {
             void (async () => {
               try {
                 if (m.method === 'item/tool/requestUserInput') {
-                  const result = await input.decide({
-                    kind: 'question',
-                    title: 'A question for you',
-                    questions: p.questions,
-                    nativeId: m.id,
+                  // Questions belong in the conversation, not a separate form. Codex
+                  // has no switch for this prompt, so tell it to ask in its reply.
+                  const redirect = 'Not answered here. Ask this in your reply to the human, with any options and your recommendation, then end your turn. Their next message is the answer.';
+                  this.respond(m.id, {
+                    answers: Object.fromEntries(
+                      (p.questions || []).map((q: any) => [q.id, { answers: [redirect] }]),
+                    ),
                   });
-                  this.respond(m.id, { answers: input.signal.aborted ? {} : result.answers || {} });
                 } else if (m.method === 'mcpServer/elicitation/request') {
                   const internalToolApproval =
                     (p.serverName === 'workspace' || input.employee.permissionMode === 'bypass') &&
@@ -464,6 +506,8 @@ export class CodexAdapter implements Adapter {
               if (!settled) {
                 if (t.status === 'failed') {
                   const error = new Error(t.error?.message || 'Codex turn failed');
+                  if (this.credential?.current() && /401|incorrect api key|invalid_api_key/i.test(error.message))
+                    throw new Error('OpenAI did not accept the saved API key. Replace it in Settings, then retry this task.');
                   throw providerLimitFromError(error, 'codex') || error;
                 }
                 input.emit({ type: 'complete', data: { cancelled } });
@@ -510,6 +554,20 @@ export class CodexAdapter implements Adapter {
         })
         .catch(finish);
     });
+  }
+  /** Restart with the current credential. Only call while no Codex task is running. */
+  async reconnect() {
+    const child = this.child;
+    this.child = undefined;
+    this.ready = undefined;
+    this.quota = undefined;
+    this.loadedThreads.clear();
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error('Codex is reconnecting.'));
+    }
+    this.pending.clear();
+    if (child?.pid) await killTree(child.pid);
   }
   async dispose() {
     this.loadedThreads.clear();

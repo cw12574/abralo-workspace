@@ -99,6 +99,7 @@ it('enforces delegation opt-in at tool calls, team approval, voice actions and g
     const names = (await rpc('tools/list')).tools.map((t: any) => t.name);
     expect(names).not.toContain('workspace_delegate');
     expect(names).not.toContain('workspace_propose_team');
+    expect(names).not.toContain('workspace_team_progress');
     expect(
       (await call('workspace_delegate', { employeeId: target.id, task: 'Review' })).isError,
     ).toBe(true);
@@ -125,6 +126,9 @@ it('enforces delegation opt-in at tool calls, team approval, voice actions and g
     ).toBe(true);
     await patch(true);
     expect((await rpc('tools/list')).tools.map((t: any) => t.name)).toContain('workspace_delegate');
+    expect((await rpc('tools/list')).tools.map((t: any) => t.name)).toContain('workspace_team_progress');
+    const progress = JSON.parse((await call('workspace_team_progress', {})).content[0].text);
+    expect(progress.some((e: any) => e.id === target.id)).toBe(true);
     const delegated = JSON.parse(
       (await call('workspace_delegate', { employeeId: target.id, task: 'Review the public copy' }))
         .content[0].text,

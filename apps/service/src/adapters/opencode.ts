@@ -155,6 +155,13 @@ export class OpenCodeAdapter implements Adapter {
             action: 'allow',
           }))
         : []),
+      ...(input.directories || []).flatMap((path) =>
+        [path, path + '/*', path.replaceAll('\\', '/') + '/*'].map((pattern) => ({
+          permission: 'external_directory',
+          pattern,
+          action: 'allow',
+        })),
+      ),
     ];
     const session = input.sessionId
       ? { id: input.sessionId }

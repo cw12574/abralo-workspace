@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { tableComponents } from './reply-table';
 import { Copy, Check } from 'lucide-react';
 import {
   fileUrl,
@@ -145,6 +146,7 @@ export default function TextPreview({ file }: { file: PreviewFile }) {
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               components={{
+                ...tableComponents,
                 img: ({ alt }) => <span className="quiet">[Image: {alt || 'embedded image'}]</span>,
                 a: ({ children, ...props }) => (
                   <a {...props} target="_blank" rel="noreferrer">

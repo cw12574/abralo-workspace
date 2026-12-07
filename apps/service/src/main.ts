@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createApp } from './app.js';
+import { releaseIdleTaskFolders } from './task-context.js';
 import { prepareStartupCompaction } from './maintenance-startup.js';
 import { APP_VERSION } from './version.js';
 const data = dataDirectory();
@@ -45,6 +46,8 @@ writeFileSync(
 );
 console.log(`Workspace is listening at ${address}`);
 void supervisor.dispatch();
+// Tidy worktrees left by finished tasks; anything holding changes or commits stays.
+setTimeout(() => void releaseIdleTaskFolders(store).catch(() => {}), 20000).unref();
 if (process.argv.includes('--open')) openBrowser(`${address}/#setup=${store.bootstrapToken}`);
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
   process.on(signal, () => {

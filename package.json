@@ -1,6 +1,6 @@
 {
   "name": "agent-workspace",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -16,7 +16,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --testTimeout=20000 --hookTimeout=20000",
     "test:live": "tsx scripts/live-smoke.ts",
-    "package": "node scripts/package.mjs"
+    "package": "node scripts/package.mjs",
+    "test:ci": "vitest run --testTimeout=45000 --hookTimeout=45000 --exclude tests/friends.test.ts --exclude tests/keys.test.ts --exclude tests/computer-use.test.ts && vitest run --testTimeout=60000 --hookTimeout=60000 --maxWorkers=1 tests/friends.test.ts tests/keys.test.ts tests/computer-use.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.280",
@@ -65,7 +66,11 @@
       "better-sqlite3",
       "esbuild",
       "opencode-ai"
-    ]
+    ],
+    "overrides": {
+      "cross-spawn@>=7.0.0 <7.1.2": "7.1.2",
+      "minimatch@>=11.0.6 <11.0.10": "11.0.10"
+    }
   },
   "files": [
     "dist",

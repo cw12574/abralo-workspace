@@ -72,9 +72,14 @@ export interface Employee {
   instructions: string;
   permissionMode?: 'auto' | 'ask' | 'bypass';
   canDelegate?: boolean;
+  /** A friend's agent: it runs on their computer, and you can only message it. */
+  remote?: { link: string; owner: string };
   latestWork?: { conversationId: string; threadId: string | null; state: string; name: string };
   working?: boolean;
   attentionUnread?: number;
+  /** Reading would clear the unread dot; an approval or question would not. */
+  attentionReadable?: boolean;
+  markedUnread?: boolean;
   nextScheduledAt?: string | null;
   ownerId: string;
   dmId: string;
@@ -146,6 +151,8 @@ export interface ProviderInfo {
   version: string;
   detail: string;
   models?: { id: string; name: string; isDefault?: boolean; upgrade?: string; aliases?: string[] }[];
+  /** Set when the owner uses their own API key instead of a subscription. */
+  authMethod?: 'api_key';
   /** Hashed native account identity; never a credential. */
   accountKey?: string;
   catalogueError?: string;
@@ -172,6 +179,8 @@ export interface RunInput {
   readOnly?: boolean;
   /** Human opt-in to Claude Code's user and project MCP configurations. */
   nativeMcp?: boolean;
+  /** Extra folders the human approved for this agent. */
+  directories?: string[];
   id: string;
   employee: Employee;
   prompt: string;
@@ -182,6 +191,8 @@ export interface RunInput {
   emit: (event: AdapterEvent) => void;
   decide: (request: any) => Promise<any>;
   tools?: Record<string, any>;
+  /** Extra environment for the agent's commands: key placeholders and the key proxy. */
+  env?: Record<string, string>;
 }
 export interface Adapter {
   info(): Promise<ProviderInfo>;

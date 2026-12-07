@@ -1,0 +1,15 @@
+.surface-menu-items.employee-menu {
+  position: fixed;
+  z-index: 60;
+  right: auto;
+  min-width: 170px;
+}
+.employee-menu button[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+@media (pointer: coarse) {
+  .employee-menu button {
+    min-height: 44px;
+  }
+}
