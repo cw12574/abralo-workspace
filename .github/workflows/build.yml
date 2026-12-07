@@ -42,7 +42,9 @@ jobs:
       - name: Install bundled browser
         run: pnpm exec playwright install --with-deps chromium
       - name: Run automated tests
-        run: pnpm test
+        # The heaviest files (two Abralos and a relay, a real browser, the key proxy) run on
+        # their own, so they do not starve the others of time on build machines.
+        run: pnpm test:ci
       - name: Package for this runner
         run: pnpm package "release/abralo-${{ matrix.target }}"
         env:
