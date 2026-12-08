@@ -46,14 +46,6 @@ export const agentTemplates: AgentTemplate[] = [
     starter: 'Check my website every 15 minutes and tell me if the main page stops working: ',
   },
   {
-    id: 'briefing',
-    name: 'News Briefer',
-    summary: 'A short daily briefing on your topics.',
-    role: 'Writes daily briefings',
-    instructions: `Write a short briefing on the topics the human chooses, set up as a routine with workspace_routine. Use recent, reliable sources with links, lead with what changed since last time, keep it under 250 words and say so when there is nothing important. ${careful}`,
-    starter: 'Every weekday at 7:30, brief me on what changed in: ',
-  },
-  {
     id: 'deals',
     name: 'Price Watcher',
     summary: 'Waits for a product to hit your price.',

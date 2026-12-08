@@ -1,10 +1,26 @@
+# Abralo 1.0.2
+
+## Simpler
+- **Start with one employee.** Setup asks your name, then helps you create your first employee from a ready-made template or your own description, then connects it. Its suggested request waits in the message box.
+- **Fewer moving parts.** Goals, the morning briefing, the Chief of Staff role, work cards, team progress and agent-proposed employees are gone. Ask an employee directly, and add employees yourself. On upgrade their data is deleted; your conversations and employees are kept, and an existing Chief of Staff stays as an ordinary employee.
+
+## New
+- **Use Abralo from your phone.** Scan a QR code to reach your workspace from your phone through an end-to-end encrypted connection. Phone alerts wait until you step away from your computer, and the computer stays awake while agents are working.
+- **Dictation.** Speak instead of typing in the message box.
+- **Your sidebar order is saved** with the workspace, so every device shows the same list.
+
+## Fixed
+- On phones, the message box no longer runs off the edge while an agent is working: Stop takes Send's place, and Send returns when you start typing.
+- Expanded agent steps stay open when the window resizes or you scroll away and back.
+- Clicking the conversation you're already in goes to the latest message.
+
 # Abralo 1.0.1
 
 ## New
 - **Friends.** Invite a friend who uses Abralo with one link. Message each other, and share an agent they can ask for help. Your agent works on your computer, in a separate folder, and you approve each request (or choose Always allow). Messages go through an end-to-end encrypted relay that can't read them.
 - **Your agents' own browser.** Agents browse in the background without taking over your screen, and keep your sign-ins between tasks. When a site needs signing in, you do it once in a normal browser window; agents never type passwords. Watch the agent's page live in the conversation, and see the exact values before any form is submitted.
 - **API keys agents never see.** When a tool needs a key, you paste it into a card, never into chat. Agents get a placeholder, and Abralo adds the real key only to requests for that key's own sites. Keys are listed under Connections, with Remove.
-- **Say "Not now"** to a connection request or a team proposal, block a service you never want to use, and undo either.
+- **Say "Not now"** to a connection request, block a service you never want to use, and undo either.
 - **Messages reach agents mid-task**, and agents ask their questions in the conversation.
 - **Expired sign-ins reconnect** without losing the task. Tables in replies, and Mark as unread.
 

@@ -1,10 +1,11 @@
 import { ProviderUpdates } from './provider-updates.js';
 import { Friends, type FriendsOptions } from './friends.js';
+import { Phones, remoteBlocked, type PhonesOptions } from './phones.js';
+import { KeepAwake } from './keep-awake.js';
 import { Keys, type KeysOptions } from './keys.js';
 import {
   assertProviderUsable,
   defaultProvider,
-  employeeProvider,
   rememberFirstProvider,
   saveDefaultProvider,
   registerProviderStatus,
@@ -52,18 +53,13 @@ import { registerNotifications } from './notifications.js';
 import { ConnectionBroker, registerConnectionRoutes } from './connections.js';
 import { registerOperations } from './operations.js';
 import { quotaForecasts } from './usage.js';
-import { handoffTeam } from './team-handoff.js';
 import { createMaintenance, type MaintenanceConfig } from './maintenance.js';
-import { Goals, registerGoalRoutes } from './goals.js';
-import { protectGoalLead } from './goal-staffing.js';
-import { GoalRunner } from './goal-runner.js';
-import { Work, registerWorkRoutes } from './work.js';
+import { registerEmployeeOrderRoutes } from './employee-order.js';
 import { ComputerUse } from './computer-use.js';
-import { Briefings, registerBriefingRoutes } from './briefings.js';
 import { APP_VERSION } from './version.js';
 export async function createApp(
   store: Store,
-  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig; friends?: FriendsOptions; keys?: KeysOptions } = {},
+  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig; friends?: FriendsOptions; keys?: KeysOptions; phones?: Partial<PhonesOptions> } = {},
 ) {
   const app = Fastify({ logger: false, bodyLimit: 200000, trustProxy: false });
   const canonicalDataDirectory = realpathSync(store.dir);
@@ -72,6 +68,11 @@ export async function createApp(
     .digest('hex');
   const buildId = process.env.WORKSPACE_BUILD_ID || 'unmanaged';
   const supervisor = options.supervisor || new Supervisor(store);
+  // Your phone: Abralo through an encrypted tunnel (phones.ts).
+  const phones = new Phones(store, {
+    ...options.phones,
+    origin: () => options.phones?.origin?.() || supervisor.origin,
+  });
   registerProviderStatus(() => supervisor.catalogue.snapshot());
   const providerKeys = new ProviderKeys(store);
   await providerKeys.load();
@@ -154,7 +155,15 @@ export async function createApp(
       req.headers['x-workspace-request'] !== '1'
     )
       throw new ApiError(403, 'Missing request header.');
-    const user = store.session(req.cookies.workspace || '');
+    // A paired phone, through the tunnel: it acts as the owner who paired it, never via cookies.
+    let user: any;
+    if (req.headers['x-abralo-remote'] !== undefined) {
+      const phone = phones.remote(req.headers);
+      if (!phone) throw new ApiError(401, 'This phone is no longer connected to Abralo.');
+      if (remoteBlocked(req.method, req.url)) throw new ApiError(403, 'Not available from a phone.');
+      user = store.user(phone.user_id);
+      (req as any).phone = phone.id;
+    } else user = store.session(req.cookies.workspace || '');
     (req as any).user = user || null;
     if (
       req.url.startsWith('/api/') &&
@@ -206,27 +215,6 @@ export async function createApp(
     const paths = store
       .all('SELECT path FROM attachments WHERE conversation_id=?', id)
       .map((attachment: any) => attachment.path as string);
-    // A long-lived goal outlives the conversation that first named it. Move it
-    // to another active assistant conversation owned by the same person.
-    for (const goal of store.all('SELECT id,owner_id FROM goals WHERE conversation_id=?', id)) {
-      const replacement = store
-        .all('SELECT data FROM employees WHERE owner_id=?', goal.owner_id)
-        .map((row: any) => JSON.parse(row.data))
-        .find((agent: any) => !agent.deactivatedAt && agent.dmId !== id);
-      if (!replacement)
-        throw new ApiError(
-          409,
-          'This conversation has a lasting goal. Keep another active agent before deleting it.',
-        );
-      store.run(
-        'UPDATE goals SET conversation_id=?,source_message_id=NULL,updated_at=? WHERE id=?',
-        replacement.dmId,
-        now(),
-        goal.id,
-      );
-      store.emit('goal.changed', replacement.dmId, { id: goal.id }, goal.owner_id);
-    }
-    store.run('DELETE FROM work_items WHERE conversation_id=?', id);
     store.run(
       "DELETE FROM settings WHERE key IN (SELECT 'delegation.lineage.' || id FROM messages WHERE conversation_id=?) OR key IN (SELECT 'run.lineage.' || id FROM runs WHERE conversation_id=?)",
       id,
@@ -265,7 +253,6 @@ export async function createApp(
       id,
     );
     store.run("DELETE FROM memories WHERE conversation_id=? AND scope='conversation'", id);
-    store.run('DELETE FROM plans WHERE conversation_id=?', id);
     store.run('DELETE FROM messages WHERE conversation_id=?', id);
     store.run('DELETE FROM attachments WHERE conversation_id=?', id);
     store.run('DELETE FROM events WHERE conversation_id=?', id);
@@ -583,12 +570,6 @@ if ($selected) { [Console]::WriteLine($selected) }
     return {
       user: u,
       name: store.setting('workspace.name', 'Workspace'),
-      chiefOfStaffId: store.setting('workspace.chiefOfStaff.' + u.id, ''),
-      purpose: store.setting('workspace.purpose', ''),
-      objectives: store.setting(
-        'workspace.objectives.' + u.id,
-        store.setting('workspace.purpose', '') ? [store.setting('workspace.purpose', '')] : [],
-      ),
       onboarded: store.setting('workspace.onboarded', false),
       employees: availableEmployees.filter((e) => !e.deactivatedAt),
       inactiveEmployees: ownedEmployees.filter((e) => !!e.deactivatedAt),
@@ -621,16 +602,10 @@ if ($selected) { [Console]::WriteLine($selected) }
     const b = z
       .object({
         name: z.string().max(80).optional(),
-        purpose: z.string().max(10000).optional(),
-        objectives: z.array(z.string().trim().min(1).max(5000)).optional(),
         onboarded: z.boolean().optional(),
       })
       .parse(req.body);
-    for (const [k, v] of Object.entries(b))
-      if (k === 'objectives') {
-        const ownerId = user(req).id;
-        store.set('workspace.objectives.' + ownerId, v);
-      } else store.set('workspace.' + k, v);
+    for (const [k, v] of Object.entries(b)) store.set('workspace.' + k, v);
     return { ok: true };
   });
   const providerUpdates = new ProviderUpdates(supervisor);
@@ -869,7 +844,6 @@ if ($selected) { [Console]::WriteLine($selected) }
     const employee = store.employee(id);
     if (!employee || employee.ownerId !== actor.id) throw new ApiError(404, 'Agent not found.');
     if (employee.deactivatedAt) return { ok: true };
-    protectGoalLead(store, id);
     protectLastAgent(actor.id, id);
     for (const run of store.all(
       "SELECT id,user_id FROM runs WHERE employee_id=? AND state NOT IN ('completed','cancelled','failed','interrupted')",
@@ -933,7 +907,6 @@ if ($selected) { [Console]::WriteLine($selected) }
     const id = (req.params as any).id;
     const employee = store.employee(id);
     if (!employee || employee.ownerId !== actor.id) throw new ApiError(404, 'Agent not found.');
-    protectGoalLead(store, id, true);
     if (!employee.deactivatedAt) protectLastAgent(actor.id, id);
     const activeRuns = store
       .all(
@@ -1012,59 +985,20 @@ if ($selected) { [Console]::WriteLine($selected) }
     const body = z
       .object({
         employee: EmployeeInput,
-        purpose: z.string().trim().max(10000).optional(),
-        objectives: z.array(z.string().trim().min(1).max(5000)).min(1).optional(),
         userName: z.string().trim().min(1).max(80),
       })
-      .refine((body) => !!body.objectives?.length || !!body.purpose?.trim(), {
-        message: 'Add at least one objective.',
-        path: ['objectives'],
-      })
       .parse(req.body);
+    // Setup creates the first employee the human chose. Retries return the same one.
     const result = store.db.transaction(() => {
       const prior = store.setting('onboarding.' + u.id);
       if (prior) return prior;
       store.run('UPDATE humans SET name=? WHERE id=?', body.userName, u.id);
       rememberFirstProvider(store, body.employee.harness);
-      const employee = store.createEmployee(u.id, {
-        ...body.employee,
-        name: 'Chief of Staff',
-        canDelegate: true,
-        role: 'Organizes the team and keeps work moving',
-        instructions:
-          'You are the Chief of Staff, the first employee and owner of continuity. Help the human turn substantial requests into lasting goals, agree on a useful next step, and report checked results. Keep ordinary conversation available while work continues. Do useful, bounded work yourself or delegate to existing employees when the human asks for it. Ask the human a specific question only when a material decision or missing fact blocks progress. Propose one or more new employees only when a recurring skill or capacity gap clearly warrants it; explain the evidence and expected benefit, and never claim new employees exist before approval. Avoid parallel work without a concrete reason and do not keep agents busy for its own sake. Respect existing workspace access, permissions, and approval boundaries.',
-      });
-      const objectives = body.objectives?.length ? body.objectives : [body.purpose!.trim()];
-      const objectiveText = objectives.map((objective, i) => `${i + 1}. ${objective}`).join('\n');
-      store.set('workspace.purpose', (body.purpose || objectiveText).slice(0, 10000));
-      store.set('workspace.objectives.' + u.id, objectives);
-      store.set('workspace.chiefOfStaff.' + u.id, employee.id);
+      const employee = store.createEmployee(u.id, body.employee);
       store.set('workspace.onboarded', true);
-      const opening = store.accept({ ...u, name: body.userName }, employee.dmId, {
-        text: `Here are the outcomes I’d like the workspace to move towards:\n\n${objectiveText}`,
-        key: 'onboarding.' + u.id,
-        attachments: [],
-        recipients: [],
-        newTask: false,
-      });
-      const goalsMemoryId = uid();
-      const goalsMemory = `${body.userName}'s workspace objectives, provided during onboarding:\n${objectiveText}`;
-      store.run(
-        'INSERT INTO memories(id,conversation_id,author_id,content,source_id,created_at,scope,owner_id) VALUES(?,?,?,?,?,?,?,?)',
-        goalsMemoryId,
-        employee.dmId,
-        u.id,
-        goalsMemory,
-        opening.id,
-        now(),
-        'workspace',
-        u.id,
-      );
-      store.run('INSERT INTO memory_fts VALUES(?,?)', goalsMemoryId, goalsMemory);
       store.set('onboarding.' + u.id, employee);
       return employee;
     })();
-    queueMicrotask(() => void supervisor.dispatch());
     return result;
   });
   app.post('/api/humans/:id/conversation', async (req) => {
@@ -1648,6 +1582,11 @@ if ($selected) { [Console]::WriteLine($selected) }
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
+    // Send the headers now: a client (or the phone tunnel) waits for them before anything else.
+    reply.raw.flushHeaders();
+    // Signed out, or the phone was removed: the stream ends.
+    const signedIn = () =>
+      (req as any).phone ? !!phones.remote(req.headers) : !!store.session(req.cookies.workspace || '');
     let closed = false;
     let heartbeat: NodeJS.Timeout;
     const cleanup = () => {
@@ -1677,7 +1616,7 @@ if ($selected) { [Console]::WriteLine($selected) }
     };
     const send = (e: any) => {
       if (closed) return;
-      if (!store.session(req.cookies.workspace || '')) {
+      if (!signedIn()) {
         end();
         return;
       }
@@ -1703,76 +1642,11 @@ if ($selected) { [Console]::WriteLine($selected) }
         cleanup();
         return;
       }
-      if (!store.session(req.cookies.workspace || '')) end();
+      if (!signedIn()) end();
       else reply.raw.write(': keepalive\n\n');
     }, 25000);
     reply.raw.on('close', cleanup);
     reply.raw.on('error', cleanup);
-  });
-  app.get('/api/proposals', async (req) => store.setting('proposals.' + user(req).id, []));
-  app.post('/api/proposals/:id/approve', async (req) => {
-    owner(req);
-    const proposals = store.setting('proposals.' + user(req).id, []);
-    const proposal = proposals.find((p: any) => p.id === (req.params as any).id);
-    if (!proposal) throw new ApiError(404, 'Proposal unavailable');
-    if (proposal.approved) return proposal;
-    if (proposal.superseded) throw new ApiError(409, 'A newer proposal replaced this one.');
-    const version = (req.body as any)?.version;
-    if (version !== proposal.version) throw new ApiError(409, 'The proposal has changed.');
-    store.db.transaction(() => {
-      const proposer = store.employee(proposal.chiefId);
-      proposal.employees = proposal.employees.map((e: any) =>
-        store.createEmployee(
-          user(req).id,
-          EmployeeInput.parse({
-            ...e,
-            // Checked again at approval: sign-in may have changed since the proposal.
-            ...employeeProvider(store, [e.harness, proposer?.harness], e.model || ''),
-          }),
-        ),
-      );
-      proposal.approved = true;
-      handoffTeam(store, user(req), proposal);
-      store.set('proposals.' + user(req).id, proposals);
-    })();
-    void supervisor.dispatch();
-    return proposal;
-  });
-  /** "Not now" on a team proposal; the Chief hears about it on its next turn. */
-  app.post('/api/proposals/:id/decline', async (req) => {
-    owner(req);
-    const undo = (req.body as any)?.undo === true;
-    const proposals = store.setting('proposals.' + user(req).id, []);
-    const proposal = proposals.find((p: any) => p.id === (req.params as any).id);
-    if (!proposal || proposal.approved) throw new ApiError(404, 'Proposal unavailable');
-    const names = proposal.employees.map((e: any) => e.name).join(', ');
-    const notes = store.setting('proposal.declinedNotes.' + proposal.chiefId, []);
-    if (undo) {
-      delete proposal.declined;
-      store.set('proposal.declinedNotes.' + proposal.chiefId, notes.filter((n: any) => n.id !== proposal.id));
-    } else {
-      proposal.declined = now();
-      store.set('proposal.declinedNotes.' + proposal.chiefId, [
-        ...notes.filter((n: any) => n.id !== proposal.id),
-        { id: proposal.id, text: `The human declined your proposal to create ${names}. Do not propose it again unless they ask; carry on with the existing team.` },
-      ]);
-    }
-    store.set('proposals.' + user(req).id, proposals);
-    store.emit('proposal.created', proposal.conversationId, proposal, user(req).id);
-    store.emit('inbox.changed', null, {}, user(req).id);
-    return proposal;
-  });
-  app.post('/api/proposals/:id/brief', async (req) => {
-    owner(req);
-    const proposals = store.setting('proposals.' + user(req).id, []);
-    const proposal = proposals.find((p: any) => p.id === (req.params as any).id);
-    if (!proposal?.approved) throw new ApiError(409, 'Approve the team first.');
-    store.db.transaction(() => {
-      handoffTeam(store, user(req), proposal);
-      store.set('proposals.' + user(req).id, proposals);
-    })();
-    void supervisor.dispatch();
-    return proposal;
   });
   const broker = new ConnectionBroker(
     store,
@@ -1780,16 +1654,10 @@ if ($selected) { [Console]::WriteLine($selected) }
     supervisor,
   );
   registerConnectionRoutes(app, broker);
-  const goalRunner = new GoalRunner(store, supervisor);
-  goalRunner.enabled = false;
   app.addHook('onListen', async () => {
     supervisor.origin = `http://127.0.0.1:${(app.server.address() as any).port}`;
-    goalRunner.enabled = true;
     void supervisor.dispatch();
   });
-  supervisor.goals = goalRunner;
-  const goals = new Goals(store, goalRunner);
-  goals.reconcileAssignments();
   let modelStartup: NodeJS.Timeout | undefined;
   let modelTimer: NodeJS.Timeout | undefined;
   if (options.providerUpdates) app.addHook('onListen', async () => {
@@ -1803,14 +1671,10 @@ if ($selected) { [Console]::WriteLine($selected) }
     modelTimer = setInterval(() => void check().catch(() => {}), 15 * 60000);
     modelTimer.unref();
   });
-  const goalTimer = setInterval(() => void supervisor.dispatch(), 5000);
-  goalTimer.unref();
-  registerGoalRoutes(app, goals);
-  const work = new Work(store);
-  registerWorkRoutes(app, work);
-  const briefings = new Briefings(store, supervisor);
-  supervisor.briefings = briefings;
-  registerBriefingRoutes(app, briefings, supervisor);
+  // Queued work and automatic resumes are picked up even when no event wakes the dispatcher.
+  const dispatchTimer = setInterval(() => void supervisor.dispatch(), 5000);
+  dispatchTimer.unref();
+  registerEmployeeOrderRoutes(app, store);
   const computer = new ComputerUse(store, supervisor);
   // API keys agents use without seeing them.
   const keys = new Keys(store, supervisor, options.keys);
@@ -1844,7 +1708,7 @@ if ($selected) { [Console]::WriteLine($selected) }
     reply.header('cache-control', 'no-store').header('x-page-url', encodeURI(frame.url)).type('image/jpeg');
     return reply.send(frame.image);
   });
-  await registerWorkspaceTools(app, store, supervisor, broker, maintenance, goals, work, computer, routines);
+  await registerWorkspaceTools(app, store, supervisor, broker, maintenance, computer, routines);
   app.get('/api/maintenance', async (req) => {
     owner(req);
     return maintenance.status();
@@ -1858,7 +1722,7 @@ if ($selected) { [Console]::WriteLine($selected) }
     owner(req);
     return maintenance.execute(z.object({ jobId: z.string().uuid() }).parse(req.body).jobId);
   });
-  await registerNotifications(app, store);
+  await registerNotifications(app, store, (runId) => !!supervisor.active?.has(runId));
   registerOperations(app, store, supervisor, routines);
   // Friends: another person's Abralo, linked through the relay.
   const friends = new Friends(store, {
@@ -1867,6 +1731,53 @@ if ($selected) { [Console]::WriteLine($selected) }
     cancel: (userId, runId) => supervisor.cancel(userId, runId),
   });
   await friends.start();
+  await phones.start();
+  // While agents work, keep the computer awake so a phone can reach them. On by
+  // default once a phone is paired; a choice in Settings → Phone overrides it.
+  const keepAwake = new KeepAwake(options.phones?.keepAwakeLauncher);
+  const keepAwakeEnabled = () => {
+    const chosen = store.setting('power.keepAwake', null);
+    return chosen === null ? !!store.one("SELECT 1 FROM phones WHERE state='paired'") : !!chosen;
+  };
+  const awakeTimer = setInterval(() => {
+    try {
+      keepAwake.set(keepAwakeEnabled() && (supervisor.active?.size ?? 0) > 0);
+    } catch {
+      /* Try again next time. */
+    }
+  }, 10000);
+  awakeTimer.unref();
+  app.get('/api/phones', async (req) => {
+    const u = owner(req);
+    return {
+      phones: phones.list(u.id),
+      relay: phones.relay,
+      thisPhone: (req as any).phone || null,
+      keepAwake: keepAwakeEnabled(),
+      keepingAwake: keepAwake.holding,
+    };
+  });
+  app.put('/api/phones/keep-awake', async (req) => {
+    owner(req);
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+    store.set('power.keepAwake', enabled);
+    if (!enabled) keepAwake.release();
+    return { keepAwake: enabled };
+  });
+  app.post('/api/phones', async (req) => {
+    const u = owner(req);
+    return phones.pair(u.id, u.name);
+  });
+  app.get('/api/phones/pairing/:id', async (req) => phones.pairing(owner(req).id, (req.params as any).id));
+  app.patch('/api/phones/:id', async (req) => {
+    const { name } = z.object({ name: z.string().min(1).max(60) }).parse(req.body);
+    phones.rename(owner(req).id, (req.params as any).id, name);
+    return { ok: true };
+  });
+  app.delete('/api/phones/:id', async (req) => {
+    await phones.revoke(owner(req).id, (req.params as any).id);
+    return { ok: true };
+  });
   app.get('/api/friends', async (req) => {
     owner(req);
     return { friends: friends.list(), relay: friends.relay };
@@ -1917,8 +1828,14 @@ if ($selected) { [Console]::WriteLine($selected) }
       return reply.sendFile('index.html');
     });
   }
+  // Phone calls hold connections open (live updates); end them before the server waits on them.
+  app.addHook('preClose', async () => {
+    clearInterval(awakeTimer);
+    keepAwake.release();
+    await phones.close();
+  });
   app.addHook('onClose', async () => {
-    clearInterval(goalTimer);
+    clearInterval(dispatchTimer);
     clearTimeout(modelStartup);
     clearInterval(modelTimer);
     await providerUpdates.close();
@@ -1926,9 +1843,10 @@ if ($selected) { [Console]::WriteLine($selected) }
     await computer.close();
     await keys.close();
     await friends.close();
+    await phones.close();
     await supervisor.dispose();
     await broker.close();
     store.close();
   });
-  return { app, supervisor, maintenance, broker };
+  return { app, supervisor, maintenance, broker, phones };
 }

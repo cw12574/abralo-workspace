@@ -30,6 +30,5 @@ app.get('/preview', async (req: any, reply) => {
   return reply.type('text/html').send(`<!doctype html><html><body><script>localStorage.setItem('active-view','chat');localStorage.setItem('theme','${req.query.theme === 'dark' ? 'dark' : 'light'}');location.replace('/?conversation=${employee.dmId}');</script></body></html>`);
 });
 await app.listen({ host: '127.0.0.1', port: 0 });
-supervisor.goals!.enabled = false;
 console.log(JSON.stringify({ origin: `http://127.0.0.1:${(app.server.address() as any).port}`, conversation: employee.dmId }));
 process.on('SIGINT', () => void app.close().then(() => { store.close(); process.exit(0); }));

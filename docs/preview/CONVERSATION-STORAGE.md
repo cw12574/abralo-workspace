@@ -8,7 +8,7 @@ The service retains up to 2,048 replay events, each with at most 16 KiB of paylo
 
 Ordinary reconnects replay missing events without refreshing every conversation. An expired or invalid cursor explicitly requests background reconciliation. Snapshot watermarks and in-flight event journals prevent older responses from overwriting newer updates. If a catch-up signal arrives during a request, a fresh request follows without clearing the current view.
 
-Existing unbounded replay history is retired immediately and deleted in small batches. Messages, activities, goals, approvals and action receipts are preserved. SQLite reuses freed pages; deleting rows does **not** immediately shrink the physical database. Reclaiming that existing allocation requires separately verified maintenance/compaction with a recoverable backup.
+Existing unbounded replay history is retired immediately and deleted in small batches. Messages, activities, approvals and action receipts are preserved. SQLite reuses freed pages; deleting rows does **not** immediately shrink the physical database. Reclaiming that existing allocation requires separately verified maintenance/compaction with a recoverable backup.
 
 ## Verification
 

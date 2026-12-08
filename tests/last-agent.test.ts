@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../apps/service/src/store.js';
 import { createApp } from '../apps/service/src/app.js';
-import { Goals } from '../apps/service/src/goals.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -44,19 +43,10 @@ it('keeps a conversational agent active through deactivation and deletion', asyn
       role: '',
       instructions: '',
     });
-    const goal = new Goals(store).create(owner.id, {
-      conversationId: first.dmId,
-      title: 'A lasting outcome',
-      success: 'Reached target',
-    });
-    expect((await request(`/api/employees/${first.id}/deactivate`, 'POST')).statusCode).toBe(409);
-    expect((await request(`/api/employees/${first.id}`, 'DELETE')).statusCode).toBe(409);
-    new Goals(store).change(goal.id, owner.id, { version: goal.version, leadAgentId: second.id });
     expect((await request(`/api/employees/${first.id}/deactivate`, 'POST')).statusCode).toBe(200);
     expect((await request(`/api/employees/${second.id}/deactivate`, 'POST')).statusCode).toBe(409);
     expect(store.employee(second.id)?.deactivatedAt).toBeUndefined();
     expect((await request(`/api/employees/${first.id}`, 'DELETE')).statusCode).toBe(200);
-    expect(new Goals(store).get(goal.id, owner.id).conversationId).toBe(second.dmId);
     const third = store.createEmployee(owner.id, {
       name: 'Third',
       harness: 'codex',

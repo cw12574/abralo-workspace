@@ -7,7 +7,7 @@ import { createApp } from '../apps/service/src/app.js';
 import { Supervisor } from '../apps/service/src/supervisor.js';
 import { ConnectionBroker } from '../apps/service/src/connections.js';
 
-it('onboards one automatic Chief of Staff and gives agents the human name for mentions', async () => {
+it('onboards the first employee the human describes, sends nothing, and gives agents the human name', async () => {
   const s = new Store(mkdtempSync(join(tmpdir(), 'workspace-onboarding-')));
   const u = s.createOwner('You');
   const { app, supervisor } = await createApp(s);
@@ -23,8 +23,7 @@ it('onboards one automatic Chief of Staff and gives agents the human name for me
   const headers = { cookie: 'workspace=' + s.newSession(u.id), 'x-workspace-request': '1' };
   const payload = {
     userName: '  Morgan  ',
-    purpose: 'Build a useful product',
-    employee: { name: 'Custom name', harness: 'codex' },
+    employee: { name: 'Ada', role: 'Research', harness: 'codex' },
   };
   try {
     const invalid = await app.inject({
@@ -36,96 +35,28 @@ it('onboards one automatic Chief of Staff and gives agents the human name for me
     expect(invalid.statusCode).toBe(400);
     const first = await app.inject({ method: 'POST', url: '/api/onboarding', headers, payload });
     expect(first.statusCode).toBe(200);
-    await supervisor.dispatch();
-    await Promise.all([...supervisor.inflight]);
-    expect(first.json().name).toBe('Chief of Staff');
-    expect(first.json().canDelegate).toBe(true);
+    const employee = first.json();
+    expect(employee).toMatchObject({ name: 'Ada', role: 'Research', canDelegate: false });
     expect(s.user(u.id).name).toBe('Morgan');
-    expect(instructions).toContain('@Morgan');
-    expect(s.messages(first.json().dmId).find((m) => m.kind === 'human')?.authorName).toBe(
-      'Morgan',
-    );
+    // Setup starts no conversation on the human's behalf.
+    expect(s.messages(employee.dmId)).toHaveLength(0);
+    expect(s.all('SELECT * FROM outbox')).toHaveLength(0);
+    const workspace = await app.inject({ method: 'GET', url: '/api/workspace', headers });
+    expect(workspace.json().onboarded).toBe(true);
+    expect(workspace.json()).not.toHaveProperty('chiefOfStaffId');
     await app.inject({ method: 'POST', url: '/api/onboarding', headers, payload });
     expect(s.all('SELECT * FROM employees')).toHaveLength(1);
-  } finally {
-    await app.close();
-  }
-});
-
-it('approves a team once and briefs each employee in their own conversation', async () => {
-  const s = new Store(mkdtempSync(join(tmpdir(), 'workspace-team-feedback-'))),
-    u = s.createOwner('Owner');
-  const chief = s.createEmployee(u.id, {
-    name: 'Chief of Staff',
-    canDelegate: true,
-    harness: 'codex',
-    model: '',
-    role: '',
-    cwd: '',
-    instructions: '',
-  });
-  const sup = new Supervisor(s);
-  let prompt = '';
-  sup.adapters.codex = {
-    info: async () => ({
-      harness: 'codex',
-      installed: true,
-      authenticated: true,
-      version: 'fixture',
-      detail: 'fixture',
-    }),
-    run: async (input) => {
-      prompt = input.prompt;
-      input.emit({ type: 'complete', data: {} });
-    },
-    dispose: async () => {},
-  };
-  const { app } = await createApp(s, { supervisor: sup });
-  const proposal = {
-    id: uid(),
-    version: 1,
-    purpose: 'Build a useful product',
-    conversationId: chief.dmId,
-    chiefId: chief.id,
-    employees: [{ name: 'Scout', harness: 'codex', role: 'Research' }],
-    approved: false,
-  };
-  s.set('proposals.' + u.id, [proposal]);
-  const headers = { cookie: 'workspace=' + s.newSession(u.id), 'x-workspace-request': '1' };
-  try {
-    const approve = () =>
-      app.inject({
-        method: 'POST',
-        url: '/api/proposals/' + proposal.id + '/approve',
-        headers,
-        payload: { version: 1 },
-      });
-    const first = await approve();
-    expect(first.statusCode).toBe(200);
-    await Promise.all([...sup.inflight]);
-    const second = await approve();
-    expect(second.json().handoffMessageId).toBe(first.json().handoffMessageId);
-    expect(s.all('SELECT * FROM employees')).toHaveLength(2);
-    expect(s.all("SELECT * FROM conversations WHERE kind<>'dm'")).toHaveLength(0);
-    const scout = s
-      .all('SELECT data FROM employees')
-      .map((row) => JSON.parse(row.data))
-      .find((e) => e.id !== chief.id);
-    expect(s.all('SELECT employee_id FROM outbox').map((row) => row.employee_id)).toEqual([
-      scout.id,
-    ]);
-    expect(s.messages(scout.dmId)[0].text).toContain(proposal.purpose);
-    const confirmation = s.messages(chief.dmId).find((m) => m.id === first.json().handoffMessageId);
-    expect(confirmation?.authorId).toBe(chief.id);
-    expect(confirmation?.authorName).toBe(chief.name);
-    expect(confirmation?.kind).toBe('system');
-    expect(s.messages(chief.dmId).some((m) => m.text.startsWith('Team created:'))).toBe(false);
-    expect(prompt).not.toContain('workspace_publish_plan');
-    expect(prompt).toContain('Stay within the requested scope');
-    expect(s.one('SELECT conversation_id FROM runs LIMIT 1').conversation_id).toBe(scout.dmId);
-    expect(
-      s.one('SELECT text FROM messages WHERE id=?', first.json().handoffMessageId).text,
-    ).not.toContain('workspace_delegate');
+    const sent = await app.inject({
+      method: 'POST',
+      url: '/api/conversations/' + employee.dmId + '/messages',
+      headers,
+      payload: { key: uid(), text: 'Hello', attachments: [], recipients: [] },
+    });
+    expect(sent.statusCode).toBe(200);
+    await supervisor.dispatch();
+    await Promise.all([...supervisor.inflight]);
+    expect(instructions).toContain('@Morgan');
+    expect(instructions).not.toMatch(/Chief of Staff|workspace_work_start/);
   } finally {
     await app.close();
   }

@@ -4,8 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../apps/service/src/store.js';
 import { createApp } from '../apps/service/src/app.js';
+// A fixture never puts notifications on this computer's real desktop.
+process.env.WORKSPACE_HOST = 'fixture';
 const store = new Store(mkdtempSync(join(tmpdir(), 'workspace-feedback-ui-')));
 const user = store.createOwner('Tester');
+// Notifications are on by default; start with them off to check the test button stays hidden.
+store.set('notifications.' + user.id, { enabled: false, sound: false, privatePreview: false });
 const e = store.createEmployee(user.id, {
   name: 'Chief of Staff',
   harness: 'codex',
@@ -60,10 +64,13 @@ try {
   await expect(page.getByRole('heading', { name: 'What should I call you?' })).toBeVisible();
   await page.getByRole('textbox', { name: 'Your name', exact: true }).fill('Morgan');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Connect Chief of Staff.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Create your first employee.' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Ada');
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Connect Ada.' })).toBeVisible();
   await expect(page.getByRole('combobox')).toHaveCount(0);
-  const next = await page.getByRole('button', { name: 'Continue', exact: true }).boundingBox();
-  if (!next || next.y + next.height > 640) throw Error('Onboarding Continue below fold');
+  const next = await page.getByRole('button', { name: 'Start with Ada', exact: true }).boundingBox();
+  if (!next || next.y + next.height > 640) throw Error('Onboarding Start below fold');
   await page.getByRole('button', { name: 'Check connection', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Connected. You’re ready');
   mkdirSync('evidence', { recursive: true });
@@ -96,6 +103,13 @@ try {
   await expect(page.getByRole('button', { name: 'Send a test', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   store.set('notifications.' + user.id, { enabled: true, sound: false, privatePreview: false });
+  // This browser is subscribed; headless Chrome cannot create a real push subscription.
+  store.run(
+    'INSERT INTO subscriptions VALUES(?,?,?)',
+    'feedback-browser',
+    user.id,
+    JSON.stringify({ endpoint: 'https://push.invalid/feedback', keys: { p256dh: 'x', auth: 'x' } }),
+  );
   await page.evaluate(async () => {
     await navigator.serviceWorker.register('/sw.js');
     await navigator.serviceWorker.ready;
@@ -103,7 +117,7 @@ try {
   await page.getByRole('button', { name: 'Workspace settings', exact: true }).click();
   await page.getByRole('button', { name: 'notifications', exact: true }).click();
   await page.getByRole('button', { name: 'Send a test', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Sent to your browser');
+  await expect(page.locator('.notification-result')).toContainText('Sent to your browser');
   const notices = await page.evaluate(
     async () =>
       (await (await navigator.serviceWorker.getRegistration('/'))!.getNotifications()).length,
@@ -194,8 +208,9 @@ try {
   );
   await page.evaluate(() => localStorage.setItem('theme', 'dark'));
   await page.goto(origin + '/?conversation=' + e.dmId);
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await page.getByRole('button', { name: /1 activity/ }).click();
+  await page.getByRole('button', { name: 'Sign in to Railway', exact: true }).click();
+  // A single step shows as its own row, with no summary to expand.
+  await expect(page.locator('.tool-group[aria-label="Agent step"]')).toContainText('Read conversation');
   await page.screenshot({ path: 'evidence/feedback-conversation.png' });
   await page.route('**/api/usage/accounts', (r) =>
     r.fulfill({

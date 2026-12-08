@@ -44,29 +44,6 @@ export function providerConnected(harness: Harness): boolean | null {
   return status().find((p) => p.harness === harness)?.authenticated ?? null;
 }
 
-/**
- * The provider an agent-created employee should use. The first preference that is
- * signed in wins, then the workspace default, then any signed-in provider. A model
- * only carries over with its own provider. Until providers have been checked, the
- * first preference stands.
- */
-export function employeeProvider(
-  store: Store,
-  preferences: (Harness | string | undefined | null)[],
-  model = '',
-): { harness: Harness; model: string } {
-  const wanted = preferences.flatMap((p) => {
-    const parsed = Harness.safeParse(p);
-    return parsed.success ? [parsed.data] : [];
-  });
-  const infos = status();
-  const anyConnected = infos.some((p) => p.authenticated === true);
-  const first = wanted[0] || savedDefaultProvider(store) || 'codex';
-  if (!anyConnected) return { harness: first, model };
-  const harness =
-    wanted.find((h) => providerConnected(h) === true) || defaultProvider(store, infos);
-  return { harness, model: harness === wanted[0] ? model : '' };
-}
 
 /** Explain why a person cannot pick a provider that is known to be signed out. */
 export function assertProviderUsable(harness: Harness) {

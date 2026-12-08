@@ -1,0 +1,216 @@
+:root {
+  color-scheme: light dark;
+  --paper: #fcfbf8;
+  --raised: #fff;
+  --ink: #252a30;
+  --muted: #626970;
+  --line: #deddd5;
+  --accent: #4259c3;
+  --on-accent: #fff;
+  --good: #346650;
+  --red: #a33f3b;
+  font-family: -apple-system, BlinkMacSystemFont, 'IBM Plex Sans', 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1c1e22;
+    --raised: #252830;
+    --ink: #ebeae6;
+    --muted: #a6abb4;
+    --line: #383c45;
+    --accent: #a5b4ff;
+    --on-accent: #161a2e;
+    --good: #9bc9ac;
+    --red: #f1aaa3;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--paper);
+  color: var(--ink);
+}
+.phone {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: calc(env(safe-area-inset-top) + 48px) 28px calc(env(safe-area-inset-bottom) + 40px);
+  max-width: 420px;
+  margin: 0 auto;
+  animation: arrive 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.mark {
+  width: 64px;
+  height: 64px;
+  border-radius: 15px;
+  margin-bottom: 28px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 6%);
+}
+h1 {
+  font-size: 24px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0 0 10px;
+}
+.lede {
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 0;
+  max-width: 320px;
+}
+.lede strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 28px;
+  font-size: 15px;
+  color: var(--muted);
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: breathe 1.6s ease-in-out infinite;
+}
+.status.done .dot {
+  background: var(--good);
+  animation: none;
+}
+.status.asleep .dot {
+  background: var(--muted);
+  animation-duration: 3.2s;
+}
+.status.done .dot::after {
+  content: none;
+}
+.steps {
+  list-style: none;
+  counter-reset: step;
+  padding: 0;
+  margin: 32px 0 0;
+  width: 100%;
+  max-width: 320px;
+  text-align: left;
+  border-top: 1px solid var(--line);
+}
+.steps li {
+  counter-increment: step;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.4;
+}
+.steps li::before {
+  content: counter(step);
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  border: 1px solid var(--line);
+}
+.steps svg {
+  width: 18px;
+  height: 18px;
+  vertical-align: -3px;
+  color: var(--accent);
+}
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 320px;
+  margin-top: 32px;
+}
+.actions:empty,
+.actions:not(:has(button:not([hidden]))) {
+  display: none;
+}
+button {
+  font: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  border: 0;
+  border-radius: 14px;
+  min-height: 52px;
+  padding: 0 20px;
+  background: var(--accent);
+  color: var(--on-accent);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+button:active {
+  transform: scale(0.98);
+  opacity: 0.88;
+}
+button.quiet {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 500;
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.note {
+  margin: 20px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  max-width: 300px;
+}
+.note.error {
+  color: var(--red);
+}
+[hidden] {
+  display: none !important;
+}
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .phone,
+  .dot {
+    animation: none;
+  }
+}

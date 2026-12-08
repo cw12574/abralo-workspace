@@ -17,7 +17,6 @@ const chief = store.createEmployee(owner.id, {
   cwd: '',
   instructions: '',
 });
-store.set('workspace.chiefOfStaff.' + owner.id, chief.id);
 const ada = store.createEmployee(owner.id, {
   name: 'Ada',
   role: 'Engineering',
@@ -96,6 +95,8 @@ for (const [index, activity] of [
       type: 'tool',
       time,
       updatedAt: time,
+      // The steps began after the text was written, so they follow it.
+      textOffset: toolReply.text.length,
       detail: activity.title,
     }),
   );
@@ -246,7 +247,9 @@ await messageToEdit.hover();
 await messageToEdit.getByRole('button', { name: 'Edit message' }).click();
 await page.getByRole('textbox', { name: 'Edit message' }).fill('A clearer message after editing.');
 await page.screenshot({ path: 'evidence/message-edit-light.png' });
-await page.getByRole('button', { name: 'Save', exact: true }).click();
+// A message to an agent can be resent; fixing the wording alone must not rerun the agent.
+await expect(page.getByRole('button', { name: 'Save and resend', exact: true })).toBeVisible();
+await page.getByRole('button', { name: 'Save only', exact: true }).click();
 await page.getByText('A clearer message after editing.', { exact: true }).waitFor();
 const messageToDelete = page
   .locator('.message')
@@ -322,13 +325,6 @@ await page.getByRole('button', { name: 'Reply in thread' }).first().click();
 const threadComposer = page
   .locator('.thread')
   .getByRole('textbox', { name: 'Message', exact: true });
-await threadComposer.fill('@grow');
-await page.getByRole('option', { name: /Growth Engineer/ }).waitFor();
-mkdirSync('evidence', { recursive: true });
-await page.screenshot({ path: 'evidence/thread-mention-suggestions.png' });
-await threadComposer.press('Enter');
-if ((await threadComposer.inputValue()) !== '@Growth Engineer ')
-  throw new Error('Selecting a mention did not insert the employee name');
 await threadComposer.fill('Thread reply with the conversation folder selected');
 await page.locator('.thread').getByRole('button', { name: 'Send message', exact: true }).click();
 await page
@@ -369,7 +365,7 @@ if (
   throw new Error('Activity trail should follow the message when its latest update is more recent');
 if (await toolMessage.locator('.run-status').count())
   throw new Error('An active toolchain should replace the duplicate Working status');
-await activityTrail.getByRole('button', { name: /Show activity timeline/ }).click();
+await activityTrail.getByRole('button', { name: /^Show 2 steps/ }).click();
 const timelineSteps = activityTrail.locator('.toolchain-step');
 await expect(timelineSteps).toHaveCount(2);
 const timelineText = (await timelineSteps.allTextContents()).join('|');
@@ -390,24 +386,6 @@ const dismissToast = page.getByRole('button', {
 await dismissToast.waitFor();
 await dismissToast.click();
 await page.locator('.toast').waitFor({ state: 'detached' });
-const notificationButton = page.getByRole('button', { name: /Notifications/ });
-await notificationButton.click();
-const notificationPanel = page.getByRole('dialog', { name: 'Notifications' });
-await notificationPanel.waitFor();
-const panelBounds = await notificationPanel.boundingBox();
-const buttonBounds = await notificationButton.boundingBox();
-if (
-  !panelBounds ||
-  !buttonBounds ||
-  panelBounds.width < 600 ||
-  panelBounds.y < buttonBounds.y + buttonBounds.height
-)
-  throw new Error('Notification panel is too narrow or is not anchored below its trigger');
-await page.screenshot({ path: 'evidence/notifications-popover.png' });
-await page.keyboard.press('Escape');
-await notificationPanel.waitFor({ state: 'detached' });
-if (!(await notificationButton.evaluate((el) => el === document.activeElement)))
-  throw new Error('Closing the notification panel did not return focus to its trigger');
 await page.screenshot({ path: 'evidence/workspace-desktop.png', fullPage: true });
 await page.getByRole('button', { name: 'Toggle theme' }).click();
 const darkConfirmMessage = store.addMessage(
@@ -431,14 +409,6 @@ await page.screenshot({ path: 'evidence/message-edit-dark.png' });
 await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 await page.screenshot({ path: 'evidence/workspace-dark.png', fullPage: true });
 await page.setViewportSize({ width: 390, height: 844 });
-await notificationButton.click();
-await notificationPanel.waitFor();
-const mobilePanel = await notificationPanel.boundingBox();
-if (!mobilePanel || mobilePanel.x < 0 || mobilePanel.x + mobilePanel.width > 390)
-  throw new Error('Notification panel does not fit the mobile viewport');
-await page.screenshot({ path: 'evidence/notifications-mobile.png' });
-await page.keyboard.press('Escape');
-await notificationPanel.waitFor({ state: 'detached' });
 await page.screenshot({ path: 'evidence/workspace-mobile.png', fullPage: true });
 await darkConfirmRow.getByRole('button', { name: 'Delete message' }).click();
 await page.screenshot({ path: 'evidence/message-delete-confirm-mobile.png' });
@@ -469,10 +439,33 @@ const planCover = page
   .filter({ hasText: 'A concise plan for the next workstream:' })
   .last();
 await planCover.waitFor();
-const accessBounds = await accessCard.boundingBox();
-const planBounds = await planCover.boundingBox();
-if (!planBounds || !accessBounds || accessBounds.y < planBounds.y + planBounds.height)
-  throw new Error('The access request overlaps the message above it');
+// A new message settles into place with the list scrolled; measure once layout is stable.
+await expect
+  .poll(
+    async () => {
+      const access = await accessCard.boundingBox();
+      const plan = await planCover.boundingBox();
+      return !!access && !!plan && access.y >= plan.y + plan.height;
+    },
+    { message: 'The access request overlaps the message above it', timeout: 5000 },
+  )
+  .toBe(true)
+  .catch(async (error) => {
+    await page.screenshot({ path: 'evidence/access-card-overlap-failure.png' });
+    // Written as plain text so the test runner adds nothing to the code run in the page.
+    const describe = new Function(
+      'el',
+      `const row = el.closest('[data-index]');
+      const list = row.parentElement.parentElement;
+      const scroller = list.parentElement;
+      const box = (n) => { const r = n.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; };
+      return { row: box(row), message: box(el), kids: [...el.children].map((c) => [c.className, box(c)]), list: box(list), listStyle: list.getAttribute('style'), parent: [scroller.className, getComputedStyle(scroller).display, getComputedStyle(scroller).flexDirection], listFlex: getComputedStyle(list).flex + ' ' + getComputedStyle(list).minHeight, siblings: [...scroller.children].map((c) => [c.className, box(c)]) };`,
+    ) as (el: Element) => unknown;
+    console.error(JSON.stringify(await planCover.evaluate(describe)));
+    console.error(JSON.stringify({ access: await accessCard.boundingBox(), plan: await planCover.boundingBox(), scroll: await page.locator('.message-scroll').evaluate((el) => ({ top: el.scrollTop, height: el.scrollHeight, client: el.clientHeight })) }));
+    throw error;
+  });
+await page.screenshot({ path: 'evidence/access-card-below-message.png' });
 const messageRows = await page.locator('.message-scroll [data-index]').evaluateAll((rows) =>
   rows.map((row) => {
     const box = row.getBoundingClientRect();
@@ -501,12 +494,10 @@ console.log(
       'edit and delete layouts at 1280×640, in both themes, and on mobile',
       'batched streaming updates without a blinking caret',
       'thread open/close',
-      'thread mention suggestions and keyboard selection',
       'agent navigation has no room creation controls',
       'incoming access requests keep composer focus',
       'messages and following access requests have no overlap',
       'dismissible bottom-right notification toast',
-      'wide notification popover anchored to its button, with keyboard dismissal and mobile sizing',
       'desktop/dark/mobile',
       'no page errors',
       'no horizontal overflow',
@@ -515,4 +506,6 @@ console.log(
   }),
 );
 await browser.close();
-await app.close();
+// The checks are done; a lingering connection must not leave the script hanging.
+await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 5000))]);
+process.exit(0);

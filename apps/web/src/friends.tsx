@@ -214,7 +214,7 @@ export function FriendRequests({ conversationId, fail }: { conversationId: strin
   return (
     <>
       {requests.map((r) => (
-        <div className="proposal inline-card friend-request" key={r.id}>
+        <div className="inline-card friend-request" key={r.id}>
           <div className="eyebrow">FRIEND REQUEST</div>
           <p>
             <strong>{r.personName}</strong> asked {r.agentName}:
@@ -224,7 +224,7 @@ export function FriendRequests({ conversationId, fail }: { conversationId: strin
             {r.agentName} will work on your computer, in a separate folder, without your workspace,
             accounts or desktop. Anything else it needs still asks you.
           </p>
-          <div className="proposal-actions">
+          <div className="card-actions">
             <button className="primary" disabled={!!busy} onClick={() => decide(r.id, 'allow')}>
               Allow
             </button>

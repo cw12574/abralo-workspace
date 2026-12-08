@@ -1,6 +1,6 @@
 {
   "name": "agent-workspace",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -52,6 +52,7 @@
     "lucide-react": "0.577.0",
     "pdfjs-dist": "6.3.289",
     "prettier": "3.6.2",
+    "qrcode-generator": "2.0.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-markdown": "10.1.0",
@@ -81,7 +82,6 @@
     "scripts/maintenance-compact.mjs",
     "scripts/stage-update.mjs",
     "scripts/install-windows.ps1",
-    "scripts/open-goals-preview.cmd",
     "README.md",
     "docs/preview",
     "scripts/restore.mjs",

@@ -36,7 +36,6 @@ export const FRIEND_DAILY_REQUESTS = 40;
 const INVITE_DAYS = 7;
 const MAX_TEXT = 20000;
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
-const ALLOWED_TOOLS = ['workspace_work_start', 'workspace_work_update'];
 
 type Ref = { t: 'dm' } | { t: 'agent'; agent: string; person: string };
 type Link = {
@@ -77,7 +76,6 @@ function derivedId(messageId: string, purpose: string) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
-export const friendToolAllowed = (name: string) => ALLOWED_TOOLS.includes(name);
 
 export class Friends {
   private vault?: Vault;

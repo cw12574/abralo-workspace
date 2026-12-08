@@ -63,8 +63,10 @@ try {
   await page.goto(origin + '/#setup=' + store.bootstrapToken);
   await page.getByRole('textbox', { name: 'Your name', exact: true }).fill('Morgan');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Ada');
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByText(/Cannot reach Abralo/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Start with Ada', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByText(/Cannot reach Abralo/)).toBeVisible();
   checks.push('service failure is actionable; unsuccessful sign-in unlocks controls');
@@ -85,18 +87,18 @@ try {
   expect(loginCalls).toBe(2);
   checks.push('starting again replaces the stale code instead of stacking sign-ins');
   signedIn = true;
-  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled({
+  await expect(page.getByRole('button', { name: 'Start with Ada', exact: true })).toBeEnabled({
     timeout: 10000,
   });
   await expect(page.getByRole('link', { name: 'Open Codex sign-in', exact: true })).toHaveCount(0);
   await expect(page.getByText('FIXTURE-2', { exact: true })).toHaveCount(0);
   checks.push('automatic sign-in completion clears stale login controls');
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Connect Chief of Staff.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connect Ada.' })).toBeVisible();
   checks.push('page reload retains setup identity and rechecks connection');
   await page.getByRole('button', { name: /OpenCode.*Choose provider/ }).click();
   await expect(page.getByText('OpenCode account')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Start with Ada', exact: true })).toBeEnabled();
   checks.push('a connected OpenCode provider can lead with its default model');
   expect(errors).toEqual([]);
   console.log(JSON.stringify({ status: 'passed', checks, liveProviderCalls: false }, null, 2));

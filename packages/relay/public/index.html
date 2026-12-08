@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#fcfbf8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1c1e22" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Abralo" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="icon" type="image/svg+xml" href="/_phone/icon.svg" />
+    <link rel="apple-touch-icon" href="/_phone/icon-180.png" />
+    <link rel="manifest" href="/_phone/manifest.webmanifest" />
+    <link rel="stylesheet" href="/_phone/phone.css" />
+    <title>Abralo</title>
+  </head>
+  <body>
+    <main class="phone" aria-live="polite">
+      <img class="mark" src="/_phone/icon.svg" alt="" width="64" height="64" />
+      <h1 id="title">Abralo</h1>
+      <p id="lede" class="lede"></p>
+      <div id="status" class="status" hidden><span class="dot"></span><span id="status-text"></span></div>
+      <ol id="steps" class="steps" hidden></ol>
+      <div class="actions">
+        <button id="primary" type="button" hidden></button>
+        <button id="secondary" type="button" class="quiet" hidden></button>
+      </div>
+      <p id="note" class="note" hidden></p>
+    </main>
+    <script src="/_phone/tunnel.js"></script>
+    <script src="/_phone/phone.js"></script>
+  </body>
+</html>

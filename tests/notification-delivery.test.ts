@@ -18,6 +18,7 @@ let app: ReturnType<typeof Fastify>;
 let owner: any;
 let employee: any;
 let conversationId: string;
+const live = new Set<string>();
 beforeEach(async () => {
   vi.mocked(sendNativeNotification).mockReset().mockResolvedValue();
   s = new Store(mkdtempSync(join(tmpdir(), 'abralo-alerts-')));
@@ -35,7 +36,8 @@ beforeEach(async () => {
   app.addHook('onRequest', async (req: FastifyRequest) => {
     (req as any).user = owner;
   });
-  await registerNotifications(app, s);
+  live.clear();
+  await registerNotifications(app, s, (runId) => live.has(runId));
   await app.ready();
   // Only delivery delays are faked; Fastify's request lifecycle uses real microtasks.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -47,10 +49,9 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-function finish(state = 'completed', preparation = false) {
+function finish(state = 'completed', running = false) {
   const request = s.addMessage(conversationId, owner.id, owner.name, 'human', 'Please work');
   const runId = uid();
-  if (preparation) s.set('briefing.message.' + request.id, 'briefing-fixture');
   const response = s.addMessage(
     conversationId,
     employee.id,
@@ -74,21 +75,11 @@ function finish(state = 'completed', preparation = false) {
     now(),
     uid(),
   );
+  if (running) live.add(runId);
   if (state === 'cancelled') s.transition(runId, 'cancelling');
   s.transition(runId, state as any);
   return response;
 }
-
-it('keeps briefing preparation silent while ordinary employee completion still notifies', async () => {
-  const response = finish('completed', true);
-  s.recordNotifications({ ...response, text: 'Prepared my question.' });
-  await vi.advanceTimersByTimeAsync(1600);
-  expect(sendNativeNotification).not.toHaveBeenCalled();
-  expect(s.one('SELECT 1 FROM inbox WHERE message_id=?', response.id)).toBeUndefined();
-  finish();
-  await vi.advanceTimersByTimeAsync(1600);
-  expect(sendNativeNotification).toHaveBeenCalledOnce();
-});
 
 it.each(['completed', 'failed', 'provider_limited'])(
   'alerts the run owner for %s, including an empty conversation reply without a mention',
@@ -103,6 +94,45 @@ it.each(['completed', 'failed', 'provider_limited'])(
 it.each(['cancelled', 'interrupted'])('stays silent for a %s turn', async (state) => {
   const response = finish(state);
   s.recordNotifications({ ...response, text: 'Partial reply' });
+  await vi.advanceTimersByTimeAsync(1600);
+  expect(sendNativeNotification).not.toHaveBeenCalled();
+});
+
+it('waits for the agent to stop before saying it finished, but still asks for approval at once', async () => {
+  // The harness reports the reply as done, but the agent carries on (background work).
+  const response = finish('completed', true);
+  const run = s.one('SELECT * FROM runs WHERE response_id=?', response.id);
+  s.run('INSERT INTO inbox VALUES(?,?,0,?)', owner.id, response.id, now());
+  s.emit('notification.message', conversationId, { id: response.id, authorName: 'Agent', text: 'First part' }, owner.id);
+  await vi.advanceTimersByTimeAsync(1600);
+  expect(sendNativeNotification).not.toHaveBeenCalled();
+  // It picks up again, then needs approval: that alert must not wait.
+  s.run("UPDATE runs SET state='running' WHERE id=?", run.id);
+  s.emit('run.changed', conversationId, { ...run, state: 'running', reopened: true });
+  s.emit('decision.created', conversationId, { id: uid(), kind: 'permission' }, owner.id);
+  await vi.advanceTimersByTimeAsync(1600);
+  expect(sendNativeNotification).toHaveBeenCalledTimes(1);
+  // Done again, still live: silent.
+  s.transition(run.id, 'completed');
+  s.set('run.sharedText.' + run.id, 'All done: the build passed.');
+  await vi.advanceTimersByTimeAsync(1600);
+  expect(sendNativeNotification).toHaveBeenCalledTimes(1);
+  // The process ends: one alert, with the reply.
+  live.delete(run.id);
+  s.emit('run.stopped', conversationId, { id: run.id, runId: run.id }, owner.id);
+  await vi.advanceTimersByTimeAsync(1600);
+  expect(sendNativeNotification).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(sendNativeNotification).mock.calls[1][1]).toMatchObject({
+    title: 'Agent',
+    body: 'All done: the build passed.',
+  });
+});
+
+it.each(['cancelled', 'interrupted'])('stays silent when a %s run stops', async (state) => {
+  const response = finish(state, true);
+  const run = s.one('SELECT * FROM runs WHERE response_id=?', response.id);
+  live.delete(run.id);
+  s.emit('run.stopped', conversationId, { id: run.id, runId: run.id }, owner.id);
   await vi.advanceTimersByTimeAsync(1600);
   expect(sendNativeNotification).not.toHaveBeenCalled();
 });
@@ -141,7 +171,6 @@ it.each([
   ['decision.created', { kind: 'permission' }],
   ['connection.requested', {}],
   ['connection.action', { state: 'awaiting_approval' }],
-  ['proposal.created', {}],
 ])('alerts for attention event %s %j', async (type, payload) => {
   s.emit(type, employee.dmId, { id: uid(), ...payload }, owner.id);
   await vi.advanceTimersByTimeAsync(1600);
@@ -201,7 +230,7 @@ it.each([
   expect(await delivered('decision.created', payload)).toMatchObject({ title: 'Agent', body });
 });
 
-it('names the requesting employee, not the conversation, for connections and team proposals', async () => {
+it('names the requesting employee, not the conversation, for connections', async () => {
   const other = s.createEmployee(owner.id, { name: 'Website Engineer', harness: 'codex', model: '', cwd: '', role: '', instructions: '' });
   const connection = uid(), action = uid();
   s.run('INSERT INTO connections VALUES(?,?,?,?,?,?)', connection, owner.id, 'stripe', 'stripe', 'awaiting_authorization',
@@ -215,10 +244,6 @@ it('names the requesting employee, not the conversation, for connections and tea
   expect(await delivered('connection.action', { id: action, state: 'awaiting_approval' })).toMatchObject({
     title: 'Website Engineer',
     body: 'Wants to run “Create product” in Stripe. Needs your approval.',
-  });
-  expect(await delivered('proposal.created', { chiefId: other.id, employees: [{ name: 'Ann' }, { name: 'Ben' }] })).toMatchObject({
-    title: 'Website Engineer',
-    body: 'Wants to add Ann and Ben to your team. Needs your approval.',
   });
 });
 

@@ -1,7 +1,8 @@
 # Abralo relay
 
 The relay lets two people's Abralos talk to each other: messages between friends, and requests to
-the agents they share. Each Abralo connects out to it, so it works behind any home router.
+the agents they share. It also lets your phone use the Abralo on your computer. Each Abralo connects
+out to it, so it works behind any home router.
 
 It is deliberately small. For each link between two Abralos (a *space*) it:
 
@@ -55,3 +56,21 @@ key and signed by their author.
 | `GET` | `/v1/spaces/:id/events?after=N` | Catch up after event number N |
 | `GET` | `/v1/spaces/:id/stream?after=N` | Catch up, then stay connected (server-sent events) |
 | `DELETE` | `/v1/spaces/:id/members/me` | Leave; the space is removed when nobody is left |
+
+## Your phone
+
+The relay also serves the small phone web app in `public/` (pairing page and service worker). A phone
+pairs by scanning a QR code from Abralo → Settings → Phone, which carries a single-use join token and
+the space key after the `#`. After that, every request the phone's Abralo page makes is sealed and
+signed on the phone, passed to the computer, and answered with sealed frames (`src/tunnel.ts`). The
+relay forwards calls live and stores nothing.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/v1/spaces/:id/listen` | The computer waits for its phone's calls (server-sent events) |
+| `POST` | `/v1/spaces/:id/calls` | A phone's sealed request; the response streams the sealed reply |
+| `POST` | `/v1/replies/:token?n=N[&end=1]` | The computer's reply frames, in order; the one-time token is the authority |
+| `GET` | `/v1/spaces/:id/online` | Whether the computer is connected, and whether this phone is still paired |
+
+A call waits up to 25 seconds for the computer to start answering, and gets `503 offline` at once
+when the computer isn't connected. Each phone may make 1,500 calls a minute; a call is at most 8 MB.

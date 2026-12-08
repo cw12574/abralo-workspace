@@ -41,7 +41,7 @@ describe('step labels', () => {
   });
 
   it('falls back to the title when there is nothing better to say', () => {
-    expect(activityLabel(step('mcp__workspace__workspace_goals', {}))).toBeUndefined();
+    expect(activityLabel(step('mcp__workspace__workspace_team', {}))).toBeUndefined();
     expect(activityLabel({ type: 'tool', title: 'Bash', detail: '...truncated' })).toBeUndefined();
     expect(activityLabel({ type: 'reasoning', title: 'Thinking' })).toBeUndefined();
   });

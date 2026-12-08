@@ -58,14 +58,12 @@ async function stop() {
 const report = { platform: process.platform, arch: process.arch, checks, providerCalls: false, liveWorkspaceTouched: false };
 try {
   const { Store } = await import(pathToFileURL(join(root, 'dist/service/apps/service/src/store.js')).href);
-  const { Goals } = await import(pathToFileURL(join(root, 'dist/service/apps/service/src/goals.js')).href);
   const seed = new Store(data);
   const owner = seed.createOwner('Release tester');
   const employee = seed.createEmployee(owner.id, { name: 'Test lead', harness: 'codex', model: '', cwd: '', role: '', instructions: '' });
-  const goalService = new Goals(seed);
-  const goal = goalService.create(owner.id, { conversationId: employee.dmId, title: 'Verify release continuity', success: 'Goal and evidence survive restart and restore', nextStep: 'Inspect the restored workspace' });
-  const step = goalService.addStep(goal.id, owner.id, { title: 'Record a checked result', doneWhen: 'Evidence exists' }).steps[0];
-  goalService.changeStep(goal.id, step.id, owner.id, { status: 'done', evidence: 'Fixture result inspected' });
+  // A conversation with a request: the data people care about.
+  const note = 'Verify release continuity: conversations survive restart and restore';
+  const message = seed.addMessage(employee.dmId, owner.id, owner.name, 'human', note);
   seed.close();
   await start();
   checks.push('isolated bundled launcher and loopback service');
@@ -90,17 +88,16 @@ try {
   execFileSync(bundledNode, [join(root, 'scripts/restore.mjs'), backupInfo.path, restoredPath], { cwd: root, env, stdio: 'pipe' });
   const restored = new Store(restoredPath);
   try {
-    const saved = new Goals(restored).get(goal.id, owner.id);
-    if (saved.nextStep !== goal.nextStep || saved.steps[0]?.evidence !== 'Fixture result inspected') throw new Error('Goal or check evidence missing from restored backup');
+    if (restored.one('SELECT text FROM messages WHERE id=?', message.id)?.text !== note) throw new Error('Conversation missing from restored backup');
   } finally { restored.close(); }
-  checks.push('authentication boundary; populated goal backup restored separately with step evidence intact');
+  checks.push('authentication boundary; populated backup restored separately with the conversation intact');
   await stop();
   await start();
   if (!(await fetch(url + '/api/workspace', { headers })).ok) throw new Error('Session did not survive restart');
-  const savedGoal = await (await fetch(url + '/api/goals/' + goal.id, { headers })).json();
-  if (savedGoal.nextStep !== goal.nextStep || savedGoal.steps[0]?.evidence !== 'Fixture result inspected') throw new Error('Goal or evidence did not survive service restart');
+  const page = await (await fetch(url + '/api/conversations/' + employee.dmId + '/messages', { headers })).json();
+  if (!page.messages?.some((m) => m.text === note)) throw new Error('Conversation did not survive service restart');
   checks.push('service stop/restart preserves authorized session');
-  checks.push('goal, next step and checked result survive packaged service restart');
+  checks.push('conversation survives packaged service restart');
   report.status = 'passed';
 } catch (e) { report.status = 'failed'; report.error = String(e); process.exitCode = 1; }
 finally {

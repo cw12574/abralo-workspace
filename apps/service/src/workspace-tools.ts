@@ -1,5 +1,3 @@
-import { employeeProvider } from './provider-default.js';
-import { friendToolAllowed } from './friends.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
@@ -12,13 +10,7 @@ import { Supervisor } from './supervisor.js';
 import { ConnectionBroker } from './connections.js';
 import { execFileAsync, ensureDirectory } from '../../../packages/host/src/index.js';
 import type { createMaintenance } from './maintenance.js';
-import { Goals } from './goals.js';
-import { reviewReport } from './goal-review.js';
-import { goalReport } from './goal-runner.js';
-import { Work } from './work.js';
-import { teamProgress } from './team-progress.js';
 import { ComputerUse } from './computer-use.js';
-import { briefingReport } from './briefings.js';
 import { APP_VERSION } from './version.js';
 export async function registerWorkspaceTools(
   app: any,
@@ -26,8 +18,6 @@ export async function registerWorkspaceTools(
   sup: Supervisor,
   broker: ConnectionBroker,
   maintenance?: ReturnType<typeof createMaintenance>,
-  goals?: Goals,
-  work?: Work,
   computer?: ComputerUse,
   routines?: Routines,
 ) {
@@ -36,30 +26,6 @@ export async function registerWorkspaceTools(
     const runId = bearer ? sup.tokens.get(hash(bearer)) : null;
     const run = runId ? s.one('SELECT * FROM runs WHERE id=?', runId) : null;
     if (!run) return reply.code(401).send({ error: 'Run credential expired' });
-    const briefingId = s.setting('briefing.message.' + run.message_id);
-    if (
-      briefingId &&
-      req.body?.method === 'tools/call' &&
-      ![
-        'workspace_read',
-        'workspace_goals',
-        'workspace_find_memory',
-        'workspace_briefing_report',
-      ].includes(req.body?.params?.name)
-    )
-      return reply.send({
-        jsonrpc: '2.0',
-        id: req.body.id,
-        result: {
-          isError: true,
-          content: [
-            {
-              type: 'text',
-              text: 'Briefing preparation is read-only. Read your context and return workspace_briefing_report; work starts only after human review.',
-            },
-          ],
-        },
-      });
     const quietCheck = s.setting('watch.message.' + run.message_id);
     if (
       quietCheck &&
@@ -77,11 +43,7 @@ export async function registerWorkspaceTools(
         },
       });
     // A task an agent does for a friend cannot reach your workspace, accounts or desktop.
-    if (
-      s.setting('run.friend.' + run.id) &&
-      req.body?.method === 'tools/call' &&
-      !friendToolAllowed(req.body?.params?.name)
-    )
+    if (s.setting('run.friend.' + run.id) && req.body?.method === 'tools/call')
       return reply.send({
         jsonrpc: '2.0',
         id: req.body.id,
@@ -90,85 +52,10 @@ export async function registerWorkspaceTools(
           content: [{ type: 'text', text: "This tool isn't available while you work on a friend's request." }],
         },
       });
-    const reviewing = goals?.runner.review.forMessage(run.message_id);
-    if (
-      reviewing &&
-      req.body?.method === 'tools/call' &&
-      ![
-        'workspace_goals',
-        'workspace_goal_review',
-        'workspace_connection_status',
-        'workspace_connection_tools',
-        'workspace_connection_call',
-        'workspace_connection_action',
-        'workspace_browser',
-      ].includes(req.body?.params?.name)
-    )
-      return reply.send({
-        jsonrpc: '2.0',
-        id: req.body.id,
-        result: {
-          isError: true,
-          content: [
-            {
-              type: 'text',
-              text: 'Independent review only permits reading evidence and submitting workspace_goal_review.',
-            },
-          ],
-        },
-      });
-    const goalSession = s.one(
-      'SELECT c.goal_id,c.cancelled,g.status FROM goal_cycles c JOIN goals g ON g.id=c.goal_id WHERE c.message_id=?',
-      run.message_id,
-    );
-    if (goalSession && (goalSession.cancelled || goalSession.status !== 'active'))
-      return reply
-        .code(403)
-        .send({ error: 'This goal was stopped. No further tools may start in this session.' });
-    if (
-      goalSession &&
-      req.body?.method === 'tools/call' &&
-      ['workspace_delegate', 'workspace_schedule', 'workspace_routine', 'workspace_goal_create'].includes(
-        req.body?.params?.name,
-      )
-    )
-      return reply.send({
-        jsonrpc: '2.0',
-        id: req.body.id,
-        result: {
-          isError: true,
-          content: [
-            {
-              type: 'text',
-              text: 'Goal sessions use one lead and the existing goal allowance. Save a checkpoint for the workspace to continue.',
-            },
-          ],
-        },
-      });
     const employee = s.employee(run.employee_id)!;
     s.authorizeEmployee(employee.id, run.conversation_id);
     const server = new McpServer({ name: 'workspace', version: APP_VERSION });
     const result = (v: any) => ({ content: [{ type: 'text' as const, text: JSON.stringify(v) }] });
-    if (briefingId && sup.briefings)
-      server.registerTool(
-        'workspace_briefing_report',
-        {
-          description:
-            'Return your understanding and at most one necessary work-specific question for this morning briefing. nextStep is a proposal for human review, never execution permission.',
-          inputSchema: briefingReport.shape,
-        },
-        async (input) => result(sup.briefings!.report(run, input)),
-      );
-    if (reviewing && goals)
-      server.registerTool(
-        'workspace_goal_review',
-        {
-          description:
-            'Submit the independent completion verdict. Passing requires direct evidence for every supplied criterion. Return concrete defects to the lead; ask for input only when a human answer is necessary.',
-          inputSchema: reviewReport.shape,
-        },
-        async (input) => result(goals.runner.review.report(run, input)),
-      );
     if (quietCheck && routines)
       server.registerTool(
         'workspace_watch_report',
@@ -421,16 +308,6 @@ export async function registerWorkspaceTools(
             }),
         ),
     );
-    if (employee.canDelegate)
-      server.registerTool(
-        'workspace_team_progress',
-        {
-          description:
-            "See how the team is doing without asking the human: each employee's status (working, idle or waiting for the human), their latest task and result, open work with its checks, and the goals they lead with any open question. Pass employeeId for that employee's recent conversation and work history. Read-only; use it before reporting progress or delegating more.",
-          inputSchema: { employeeId: z.string().optional() },
-        },
-        async ({ employeeId }) => result(teamProgress(s, goals, run.user_id, employee.id, employeeId)),
-      );
     server.registerTool(
       'workspace_read',
       {
@@ -597,59 +474,6 @@ export async function registerWorkspaceTools(
       );
     if (employee.canDelegate)
       server.registerTool(
-        'workspace_propose_team',
-        {
-          description:
-            'Propose one or more new employees for the human to review when requested or when current work reveals a specific, recurring skill or capacity gap. This does not hire anyone; approval is still required. Each employee has a direct conversation. Include only the roles needed for the requested work.',
-          inputSchema: {
-            purpose: z.string(),
-            employees: z
-              .array(
-                z.object({
-                  name: z.string(),
-                  role: z.string(),
-                  harness: z
-                    .enum(['codex', 'claude', 'opencode'])
-                    .optional()
-                    .describe('Leave out to use your own provider. Only signed-in providers are used.'),
-                  model: z.string().optional(),
-                  instructions: z.string().optional(),
-                }),
-              )
-              .min(1)
-              .max(16),
-          },
-        },
-        async ({ purpose, employees }) => {
-          const proposals = s.setting('proposals.' + run.user_id, []);
-          for (const p of proposals)
-            if (p.conversationId === run.conversation_id && !p.approved) p.superseded = true;
-          const proposal = {
-            id: uid(),
-            version: 1,
-            purpose,
-            conversationId: run.conversation_id,
-            chiefId: employee.id,
-            employees: employees.map((e) => ({
-              ...e,
-              ...employeeProvider(s, [e.harness, employee.harness], e.model || ''),
-              instructions: e.instructions || '',
-              cwd: employee.cwd,
-            })),
-            approved: false,
-            createdAt: now(),
-          };
-          proposals.push(proposal);
-          s.set('proposals.' + run.user_id, proposals);
-          s.emit('proposal.created', run.conversation_id, proposal, run.user_id);
-          return result({
-            id: proposal.id,
-            status: 'Awaiting human approval; do not claim employees have been created.',
-          });
-        },
-      );
-    if (employee.canDelegate)
-      server.registerTool(
         'workspace_delegate',
         {
           description: `Send a focused task to an existing employee in their own conversation. Share only the task brief, never the private transcript. Returns immediately; a completed contribution is returned to this conversation.`,
@@ -800,208 +624,6 @@ export async function registerWorkspaceTools(
         );
       },
     );
-    if (goals) {
-      const goalForRun = (id: string) => {
-        if (goalSession && goalSession.goal_id !== id)
-          throw new Error('This session may only update its assigned goal.');
-        const goal = goals.get(id, run.user_id);
-        if (
-          goal.leadAgentId !== employee.id &&
-          !(goal.leadAgentId === null && goal.conversationId === run.conversation_id)
-        )
-          throw new Error(
-            'This goal is led by another agent. Ask the human to change its lead if needed.',
-          );
-        return goal;
-      };
-      const canChangeGoal = () => {
-        if (s.setting('run.readOnly.' + run.id, false))
-          throw new Error('Goals cannot be changed during a review or research task.');
-      };
-      server.registerTool(
-        'workspace_goals',
-        {
-          description:
-            'Read durable goals you lead, including progress, next steps and checks. The human controls which agent leads each goal.',
-          inputSchema: {},
-        },
-        async () => result(goals.listForAgent(run.user_id, employee.id, run.conversation_id)),
-      );
-      server.registerTool(
-        'workspace_goal_create',
-        {
-          description:
-            'Create a durable goal for requested work that needs a long-term outcome. Read existing goals first to avoid duplicates. Each employee may lead only one unfinished goal, including saved and paused goals. Stay within the requested scope; for a small one-off request, just do the work. ' +
-            (employee.canDelegate
-              ? 'The workspace assigns an available lead or creates an employee when capacity is full. Check the actual lead returned.'
-              : 'This agent can create a goal only for itself. If already assigned, ask the human to use the Chief of Staff or Goals page for another goal.'),
-          inputSchema: {
-            title: z.string().min(1).max(240),
-            success: z.string().min(1).max(240).optional(),
-            current: z.string().max(2000).optional(),
-            nextStep: z.string().max(2000).optional(),
-            start: z
-              .boolean()
-              .default(false)
-              .describe(
-                'Use true for long-term work the human has asked you to execute; they do not need to explicitly request a goal. Use false for an idea saved for later. Creating a goal does not expand the task or its permissions.',
-              ),
-          },
-        },
-        async (input) => {
-          canChangeGoal();
-          return result(
-            goals.create(run.user_id, {
-              ...input,
-              conversationId: run.conversation_id,
-              sourceMessageId: run.message_id,
-              ...(!employee.canDelegate ? { leadAgentId: employee.id } : {}),
-            }),
-          );
-        },
-      );
-      server.registerTool(
-        'workspace_goal_change',
-        {
-          description:
-            'Update a durable goal after reading its current version. Keep its current position and next step accurate; pause or complete only when justified by evidence or the human request. Change the named lead only when the human asks; use workspace_team to find the agent ID.',
-          inputSchema: {
-            goalId: z.string().uuid(),
-            version: z.number().int().positive(),
-            title: z.string().min(1).max(240).optional(),
-            success: z.string().min(1).max(240).optional(),
-            current: z.string().max(2000).optional(),
-            nextStep: z.string().max(2000).optional(),
-            status: z.enum(['active', 'paused', 'complete']).optional(),
-            leadAgentId: z.string().uuid().optional(),
-          },
-        },
-        async ({ goalId, ...change }) => {
-          canChangeGoal();
-          const goal = goalForRun(goalId);
-          if (
-            !employee.canDelegate &&
-            change.leadAgentId &&
-            change.leadAgentId !== goal.leadAgentId
-          )
-            throw new Error(
-              'Enable delegation in agent settings to assign work to another employee.',
-            );
-          if (change.status === 'complete')
-            throw new Error(
-              'Propose completion with workspace_goal_checkpoint and evidence; the workspace arranges independent review.',
-            );
-          return result(goals.change(goalId, run.user_id, change));
-        },
-      );
-      server.registerTool(
-        'workspace_goal_step',
-        {
-          description:
-            'Add or update one clear step toward a goal. Describe how it will be checked. A done step requires a result or evidence.',
-          inputSchema: {
-            goalId: z.string().uuid(),
-            stepId: z.string().uuid().optional(),
-            title: z.string().min(1).max(240).optional(),
-            doneWhen: z.string().max(2000).optional(),
-            status: z.enum(['todo', 'doing', 'blocked', 'done']).optional(),
-            evidence: z.string().max(2000).optional(),
-          },
-        },
-        async ({ goalId, stepId, ...change }) => {
-          canChangeGoal();
-          goalForRun(goalId);
-          return result(
-            stepId
-              ? goals.changeStep(goalId, stepId, run.user_id, change)
-              : goals.addStep(goalId, run.user_id, {
-                  title: change.title,
-                  doneWhen: change.doneWhen,
-                }),
-          );
-        },
-      );
-      server.registerTool(
-        'workspace_goal_update',
-        {
-          description:
-            'Record a dated, factual progress update with a result or evidence. Use this after material work, learning or a changed measurement.',
-          inputSchema: {
-            goalId: z.string().uuid(),
-            summary: z.string().min(1).max(2000),
-            evidence: z.string().max(2000).optional(),
-          },
-        },
-        async ({ goalId, ...update }) => {
-          canChangeGoal();
-          goalForRun(goalId);
-          return result(goals.addUpdate(goalId, run.user_id, employee.id, update));
-        },
-      );
-      server.registerTool(
-        'workspace_goal_checkpoint',
-        {
-          description:
-            'Save the outcome of one active goal work session. The workspace continues after this run finishes: continue for a concrete next action, wait with nextAt for a scheduled review, needs_input for a durable user check-in, needs_permission for an existing approval, or complete to request independent verification with evidence. Optional facts and uncertainties preserve decision-relevant state; actionIds link waiting to existing external actions. Does not grant new authority or increase the work allowance.',
-          inputSchema: { goalId: z.string().uuid(), ...goalReport.shape },
-        },
-        async ({ goalId, ...checkpoint }) => {
-          goalForRun(goalId);
-          return result(goals.runner.checkpoint(goalId, run, checkpoint));
-        },
-      );
-    }
-    if (work) {
-      server.registerTool(
-        'workspace_work_start',
-        {
-          description:
-            'Create one compact work card for a substantial execution request. State what will count as done and how you will check it before implementing. Do not create one for a simple answer or tiny task.',
-          inputSchema: {
-            title: z.string().min(1).max(240),
-            doneWhen: z.array(z.string().min(1).max(240)).min(1).max(6),
-            proofPlan: z.array(z.string().min(1).max(240)).min(1).max(6),
-            goalId: z.string().uuid().optional(),
-          },
-        },
-        async (input) => {
-          if (s.setting('run.readOnly.' + run.id, false))
-            throw new Error('A review or research task cannot start implementation work.');
-          if (goalSession && input.goalId && input.goalId !== goalSession.goal_id)
-            throw new Error('This session may only work on its assigned goal.');
-          return result(
-            work.start(run, { ...input, goalId: input.goalId || goalSession?.goal_id }),
-          );
-        },
-      );
-      server.registerTool(
-        'workspace_work_update',
-        {
-          description:
-            'Keep an existing work card accurate. Record real check results and a concise summary. Mark complete only after at least one passing check; leave it waiting when a decision or another work session is needed.',
-          inputSchema: {
-            workId: z.string().uuid(),
-            status: z.enum(['working', 'waiting', 'checking', 'complete']).optional(),
-            summary: z.string().max(2000).optional(),
-            checks: z
-              .array(
-                z.object({
-                  label: z.string().min(1).max(240),
-                  result: z.enum(['passed', 'failed', 'pending']),
-                  detail: z.string().max(1000).optional(),
-                }),
-              )
-              .max(12)
-              .optional(),
-          },
-        },
-        async ({ workId, ...change }) => {
-          if (s.setting('run.readOnly.' + run.id, false))
-            throw new Error('A review or research task cannot change implementation work.');
-          return result(work.change(workId, run.user_id, run.conversation_id, change));
-        },
-      );
-    }
     server.registerTool(
       'workspace_connection',
       {

@@ -14,9 +14,6 @@ import type {
 } from '../../../packages/contracts/src/index.js';
 import { validTransition } from '../../../packages/contracts/src/index.js';
 import * as schema from './schema.js';
-import { archiveLegacyPlans } from './legacy-plans.js';
-import { attachArchivedPlanDocuments } from './plan-document-attachments.js';
-import { removeLegacyRooms } from './legacy-rooms.js';
 import { migrateAgentCapabilities } from './agent-capabilities.js';
 export const uid = () => randomUUID();
 export const now = () => new Date().toISOString();
@@ -39,6 +36,47 @@ export function verifyPassword(p: string, stored: string) {
   } catch {
     return false;
   }
+}
+/**
+ * 1.0.2 removed goals, the morning briefing, the Chief of Staff role, work cards and team
+ * proposals. Once, delete their data, hide the briefing preparation messages and replies they
+ * left in conversations, and turn an existing Chief of Staff into an ordinary employee.
+ */
+const OLD_CHIEF_INSTRUCTIONS = 'You are the Chief of Staff, the first employee and owner of continuity.';
+function simplifyWorkspace(store: Store) {
+  if (store.setting('migration.simplify-workspace')) return;
+  store.db.transaction(() => {
+    const hidden = new Set<string>();
+    for (const { key } of store.all("SELECT key FROM settings WHERE key LIKE 'briefing.message.%'"))
+      hidden.add(key.slice('briefing.message.'.length));
+    for (const m of store.all("SELECT id FROM messages WHERE kind='system' AND text LIKE 'Prepare for morning briefing %'"))
+      hidden.add(m.id);
+    for (const id of hidden) {
+      store.set('message.internal.' + id, true);
+      for (const r of store.all('SELECT id FROM runs WHERE message_id=?', id)) {
+        store.set('run.internal.' + r.id, true);
+        for (const reply of store.all('SELECT id FROM messages WHERE run_id=?', r.id))
+          store.set('message.internal.' + reply.id, true);
+      }
+    }
+    for (const table of ['goal_cycles', 'goal_execution', 'goal_updates', 'goal_steps', 'goals', 'plans', 'work_items'])
+      store.db.exec(`DROP TABLE IF EXISTS ${table}`);
+    store.run(
+      `DELETE FROM settings WHERE key LIKE 'briefing.%' OR key LIKE 'briefings.%' OR key LIKE 'goal.%' OR key LIKE 'goals.%'
+       OR key LIKE 'proposals.%' OR key LIKE 'proposal.%' OR key LIKE 'workspace.chiefOfStaff.%'
+       OR key LIKE 'workspace.objectives.%' OR key='workspace.purpose'`,
+    );
+    // The old Chief's saved instructions name tools that no longer exist. Its name, history and
+    // anything the human wrote stay; only the untouched default text goes.
+    for (const row of store.all('SELECT id,data FROM employees')) {
+      const employee = JSON.parse(row.data);
+      if (!String(employee.instructions || '').startsWith(OLD_CHIEF_INSTRUCTIONS)) continue;
+      employee.instructions = '';
+      if (employee.role === 'Organizes the team and keeps work moving') employee.role = '';
+      store.run('UPDATE employees SET data=? WHERE id=?', JSON.stringify(employee), row.id);
+    }
+    store.set('migration.simplify-workspace', true);
+  })();
 }
 export class ApiError extends Error {
   constructor(
@@ -76,9 +114,7 @@ export class Store {
     this.bus.setMaxListeners(0);
     this.migrate();
     this.replay = new EventReplay(this);
-    removeLegacyRooms(this);
-    archiveLegacyPlans(this);
-    attachArchivedPlanDocuments(this);
+    simplifyWorkspace(this);
     migrateAgentCapabilities(this);
     if (!existsSync(key)) writeFileSync(key, randomBytes(32).toString('hex'), { mode: 0o600 });
     this.bootstrapToken = readFileSync(key, 'utf8').trim();
@@ -96,8 +132,6 @@ export class Store {
  CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,conversation_id TEXT NOT NULL REFERENCES conversations(id),thread_id TEXT,author_id TEXT NOT NULL,author_name TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL,attachments TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL,run_id TEXT,edited_at TEXT,deleted_at TEXT,text_updated_at TEXT);
  CREATE INDEX IF NOT EXISTS message_conversation ON messages(conversation_id,seq);
  CREATE INDEX IF NOT EXISTS message_thread ON messages(conversation_id,thread_id,seq);
- CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY,message_id TEXT NOT NULL UNIQUE,conversation_id TEXT NOT NULL,employee_id TEXT NOT NULL,data TEXT NOT NULL,updated_at TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS plans_conversation ON plans(conversation_id,updated_at);
  CREATE TABLE IF NOT EXISTS operations(user_id TEXT NOT NULL,key TEXT NOT NULL,fingerprint TEXT NOT NULL,message_id TEXT NOT NULL,PRIMARY KEY(user_id,key));
  CREATE INDEX IF NOT EXISTS operation_message ON operations(message_id);
  CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,message_id TEXT NOT NULL,employee_id TEXT NOT NULL,user_id TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(message_id,employee_id));
@@ -119,18 +153,6 @@ export class Store {
  CREATE TABLE IF NOT EXISTS subscriptions(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS inbox(user_id TEXT NOT NULL,message_id TEXT NOT NULL,seen INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,PRIMARY KEY(user_id,message_id));
  CREATE INDEX IF NOT EXISTS inbox_user ON inbox(user_id,seen,created_at);
- CREATE TABLE IF NOT EXISTS goals(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,conversation_id TEXT NOT NULL,title TEXT NOT NULL,success TEXT NOT NULL,current TEXT NOT NULL DEFAULT '',next_step TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'active',source_message_id TEXT,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,lead_agent_id TEXT);
- CREATE INDEX IF NOT EXISTS goals_owner ON goals(owner_id,status,updated_at);
- CREATE INDEX IF NOT EXISTS goals_conversation ON goals(conversation_id,updated_at);
- CREATE TABLE IF NOT EXISTS goal_steps(id TEXT PRIMARY KEY,goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,title TEXT NOT NULL,done_when TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'todo',evidence TEXT NOT NULL DEFAULT '',position INTEGER NOT NULL,updated_at TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS goal_steps_goal ON goal_steps(goal_id,position);
- CREATE TABLE IF NOT EXISTS goal_updates(id TEXT PRIMARY KEY,goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,author_id TEXT NOT NULL,summary TEXT NOT NULL,evidence TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS goal_updates_goal ON goal_updates(goal_id,created_at);
- CREATE TABLE IF NOT EXISTS goal_execution(goal_id TEXT PRIMARY KEY REFERENCES goals(id) ON DELETE CASCADE,state TEXT NOT NULL DEFAULT 'saved',next_at TEXT,reason TEXT NOT NULL DEFAULT '',question TEXT NOT NULL DEFAULT '',autonomy TEXT NOT NULL DEFAULT 'prepare',daily_sessions INTEGER NOT NULL DEFAULT 0,session_minutes INTEGER NOT NULL DEFAULT 15,review_minutes INTEGER NOT NULL DEFAULT 1440,stalls INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS goal_cycles(message_id TEXT PRIMARY KEY,goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,employee_id TEXT NOT NULL,outbox_id TEXT,created_at TEXT NOT NULL,started_at TEXT,finished_at TEXT,report TEXT,cancelled INTEGER NOT NULL DEFAULT 0);
- CREATE INDEX IF NOT EXISTS goal_cycles_goal ON goal_cycles(goal_id,finished_at,created_at);
- CREATE TABLE IF NOT EXISTS work_items(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,conversation_id TEXT NOT NULL,request_message_id TEXT NOT NULL,run_id TEXT NOT NULL,goal_id TEXT,title TEXT NOT NULL,done_when TEXT NOT NULL,proof_plan TEXT NOT NULL,checks TEXT NOT NULL DEFAULT '[]',status TEXT NOT NULL DEFAULT 'working',summary TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(owner_id,request_message_id));
- CREATE INDEX IF NOT EXISTS work_items_conversation ON work_items(owner_id,conversation_id,updated_at);
  INSERT OR IGNORE INTO migrations VALUES(1,datetime('now'));
  `);
     const messageColumns = new Set(this.all('PRAGMA table_info(messages)').map((row) => row.name));
@@ -157,13 +179,6 @@ export class Store {
       this.db.exec("ALTER TABLE memories ADD COLUMN scope TEXT NOT NULL DEFAULT 'conversation'");
     if (!memoryColumns.has('owner_id'))
       this.db.exec('ALTER TABLE memories ADD COLUMN owner_id TEXT');
-    const goalColumns = new Set(this.all('PRAGMA table_info(goals)').map((row) => row.name));
-    if (!goalColumns.has('lead_agent_id')) {
-      this.db.exec('ALTER TABLE goals ADD COLUMN lead_agent_id TEXT');
-      this.db.exec(
-        "UPDATE goals SET lead_agent_id=(SELECT employee_id FROM conversations WHERE id=goals.conversation_id AND kind='dm')",
-      );
-    }
     this.db.exec(
       'CREATE INDEX IF NOT EXISTS memories_owner_scope ON memories(owner_id,scope,deleted,created_at)',
     );
@@ -238,9 +253,6 @@ export class Store {
       );
   }
   recordNotifications(message: any, announce = true) {
-    const preparationRun =
-      message?.runId && this.one('SELECT message_id FROM runs WHERE id=?', message.runId);
-    if (preparationRun && this.setting('briefing.message.' + preparationRun.message_id)) return;
     if (
       !message?.id ||
       !message.text?.trim() ||
@@ -392,9 +404,6 @@ export class Store {
     return e;
   }
   message(row: any, compactActivity = false): Message {
-    const preparation =
-      row.kind === 'system' &&
-      /^Prepare for morning briefing [0-9a-f-]+\. This is read-only preparation,/.test(row.text);
     return {
       id: row.id,
       seq: row.seq,
@@ -405,9 +414,9 @@ export class Store {
       conversationId: row.conversation_id,
       threadId: row.thread_id,
       authorId: row.author_id,
-      authorName: preparation ? 'Morning briefing' : row.author_name,
+      authorName: row.author_name,
       kind: row.kind,
-      text: preparation ? 'Prepared for your morning briefing.' : row.text,
+      text: row.text,
       attachments: JSON.parse(row.attachments),
       createdAt: row.created_at,
       textUpdatedAt: row.text_updated_at || undefined,

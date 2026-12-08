@@ -20,7 +20,7 @@ const employee = store.createEmployee(owner.id, {
   cwd: '',
   instructions: '',
 });
-let runtime = await createApp(store);
+let runtime = await createApp(store, { staticRoot: process.env.CONNECTIONS_STATIC_ROOT });
 const m = store.addMessage(employee.dmId, owner.id, owner.name, 'human', 'Prepare the update.');
 const reply = store.addMessage(
   employee.dmId,
@@ -57,7 +57,7 @@ const card = runtime.supervisor.requestApproval(run, {
 // Close the entire app and database before opening the card in a browser.
 await runtime.app.close();
 store = new Store(dir);
-runtime = await createApp(store);
+runtime = await createApp(store, { staticRoot: process.env.CONNECTIONS_STATIC_ROOT });
 let valid = false,
   executions = 0;
 runtime.supervisor.approvalActions.set('maintenance', async () => {

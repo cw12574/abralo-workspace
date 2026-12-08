@@ -3,7 +3,7 @@ import { MoreHorizontal } from 'lucide-react';
 import './surface.css';
 
 /**
- * Shared page anatomy for workspace pages (Goals, Connections, Usage):
+ * Shared page anatomy for workspace pages (Connections, Usage):
  * a centred column, small section labels, quiet rows, status in one word,
  * and actions that appear only where they are needed.
  */

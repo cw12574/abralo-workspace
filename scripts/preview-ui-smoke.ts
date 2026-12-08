@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, uid, now } from '../apps/service/src/store.js';
 import { createApp } from '../apps/service/src/app.js';
-import { attachArchivedPlanDocuments } from '../apps/service/src/plan-document-attachments.js';
 
 // The fixture is independent of any maintenance job in the parent app process.
 delete process.env.WORKSPACE_MAINTENANCE_JOB;
@@ -142,7 +141,6 @@ store.run(
   now(),
 );
 store.set('migration.plan-preview-documents', false);
-attachArchivedPlanDocuments(store);
 files.push(store.one("SELECT id,name,mime,size FROM attachments WHERE mime='text/markdown'"));
 for (let i = 0; i < 12; i++) {
   store.addMessage(
