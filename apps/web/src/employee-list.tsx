@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type PointerEvent } from 'react';
 import type { Employee } from '../../../packages/contracts/src/index';
+import { api } from './api';
 import { closestEmployeeSlot, moveEmployee, reconcileEmployeeOrder } from './employee-order';
 import './employee-list.css';
 
@@ -42,6 +43,35 @@ export function EmployeeList({
       return employees.map((e) => e.id);
     }
   });
+  // The workspace holds the order so every device matches. This browser's copy only
+  // shows it instantly while the saved order loads, and seeds the workspace once.
+  const adopt = (ids: unknown) => {
+    if (!Array.isArray(ids) || gesture.current) return;
+    setSaved(reconcileEmployeeOrder(employees.map((e) => e.id), ids));
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(ids));
+    } catch {}
+  };
+  useEffect(() => {
+    let live = true;
+    void api('/employee-order')
+      .then(async (result) => {
+        if (!live) return;
+        if (Array.isArray(result?.ids)) return adopt(result.ids);
+        const local = JSON.parse(localStorage.getItem(storageKey) || 'null');
+        if (Array.isArray(local) && local.length) await api('/employee-order', { ids: local }, 'PUT');
+      })
+      .catch(() => {});
+    const changed = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.type === 'employees.order') adopt(detail.payload?.ids);
+    };
+    window.addEventListener('workspace-event', changed);
+    return () => {
+      live = false;
+      window.removeEventListener('workspace-event', changed);
+    };
+  }, [storageKey]);
   const order = reconcileEmployeeOrder(
     employees.map((e) => e.id),
     saved,
@@ -75,10 +105,11 @@ export function EmployeeList({
     const message = `${people.get(id)?.name} moved to position ${position} of ${next.length}.`;
     try {
       localStorage.setItem(storageKey, JSON.stringify(next));
-      setAnnouncement(message);
-    } catch {
-      setAnnouncement(`${message} This browser could not save the order for next time.`);
-    }
+    } catch {}
+    setAnnouncement(message);
+    void api('/employee-order', { ids: next }, 'PUT').catch(() =>
+      setAnnouncement(`${message} It could not be saved for your other devices. Try again shortly.`),
+    );
   }
 
   useEffect(() => {

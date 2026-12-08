@@ -116,7 +116,7 @@ try {
       await route.fulfill({ status: 503, json: { error: 'Step temporarily unavailable' } });
     else await route.continue();
   });
-  await page.getByRole('button', { name: /^Show activity timeline/ }).click();
+  await page.getByRole('button', { name: /^Show [0-9]+ steps/ }).click();
   expect(detailRequests).toBe(0);
   await page.locator('.tool-detail summary').filter({ hasText: 'Inspect changes' }).click();
   await expect(page.getByRole('button', { name: 'Retry step details' })).toBeVisible();
@@ -133,12 +133,15 @@ try {
     await page.screenshot({ path: `evidence/conversation-detail-${theme}.png` });
   }
   await page.setViewportSize({ width: 390, height: 740 });
-  await page.locator('.tool-detail pre').scrollIntoViewIfNeeded();
-  await expect(page.locator('.tool-detail pre')).toBeInViewport();
+  // The resized list redraws the message once; retry until the detail settles in view.
+  await expect(async () => {
+    await page.locator('.tool-detail pre').scrollIntoViewIfNeeded({ timeout: 2000 });
+    await expect(page.locator('.tool-detail pre')).toBeInViewport({ timeout: 1000 });
+  }).toPass({ timeout: 15000 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
   await page.screenshot({ path: 'evidence/conversation-detail-mobile.png' });
   await page.setViewportSize({ width: 1280, height: 640 });
-  await page.getByRole('button', { name: /^Hide activity timeline/ }).click();
+  await page.getByRole('button', { name: /^Hide [0-9]+ steps/ }).click();
   report.checks.push(
     '20 MiB of tool output stays out of history; details load only on opening and recover after failure',
   );
@@ -233,15 +236,12 @@ try {
   });
   expect(timing.rendered).toBeGreaterThan(0);
   expect(timing.restoring).toBe(false);
-  await expect
-    .poll(() =>
-      scroll.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight),
-    )
-    .toBeLessThanOrEqual(2);
+  // You left Atlas while reading older messages, so it reopens where you were.
+  await expect(page.locator(`[data-message-id="${reading.id}"]`)).toBeInViewport();
   await expect(composer).toHaveValue('Keep my Atlas draft');
   report.cachedSwitch = timing;
   report.checks.push(
-    'cached text opens at the bottom before blocked refresh resolves; draft restored',
+    'cached text reopens at your reading position before blocked refresh resolves; draft restored',
   );
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
@@ -283,6 +283,9 @@ try {
   await expect(page.getByRole('button', { name: 'Back to latest', exact: true })).toBeVisible();
   await choose('Birch');
   await choose('Atlas');
+  // Atlas reopens on the older page you were reading; Back to latest returns to the newest.
+  await expect(page.getByRole('button', { name: 'Back to latest', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to latest', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Back to latest', exact: true })).toHaveCount(0);
   await expect(page.locator('.history-load-state')).toHaveCount(0);
   await expect(
@@ -308,7 +311,7 @@ try {
   ).toBeVisible();
   await expect(page.locator('.thread .history-load-state')).toHaveCount(0);
   await page.getByRole('button', { name: 'Close thread' }).click();
-  report.checks.push('returning from an older page opens latest; cached thread remains distinct');
+  report.checks.push('returning reopens the older page you were reading, Back to latest opens the newest; cached thread remains distinct');
 
   await choose('Atlas');
   await page.getByRole('button', { name: 'Search workspace', exact: true }).click();
@@ -321,8 +324,10 @@ try {
   await page.getByRole('button', { name: 'Jump to latest', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Back to latest', exact: true })).toHaveCount(0);
   await expect
-    .poll(() =>
-      scroll.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight),
+    .poll(
+      () =>
+        scroll.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight),
+      { message: 'Jump to latest after a search reaches the bottom' },
     )
     .toBeLessThanOrEqual(2);
   await scroll.evaluate((element) => {
@@ -333,8 +338,10 @@ try {
   await expect(page.getByRole('button', { name: 'Jump to latest', exact: true })).toBeVisible();
   await choose('Atlas');
   await expect
-    .poll(() =>
-      scroll.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight),
+    .poll(
+      () =>
+        scroll.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight),
+      { message: 'Clicking the active conversation returns to the bottom' },
     )
     .toBeLessThanOrEqual(2);
   report.checks.push(

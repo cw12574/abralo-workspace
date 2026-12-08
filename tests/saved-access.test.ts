@@ -67,34 +67,34 @@ async function fixture(permissionMode = 'bypass') {
 }
 
 it('reads every form of a repository name as the same repository', () => {
-  const forms = ['octo/notes-app', 'https://github.com/octo/notes-app', 'https://github.com/Octo/Notes-App.git', 'git@github.com:octo/notes-app.git', 'github.com/octo/notes-app/', 'ssh://git@github.com/octo/notes-app'];
+  const forms = ['cw/sample', 'https://github.com/cw/sample', 'https://github.com/CW/Sample.git', 'git@github.com:cw/sample.git', 'github.com/cw/sample/', 'ssh://git@github.com/cw/sample'];
   expect(new Set(forms.map((f) => parseRepo(f)!.key)).size).toBe(1);
-  for (const bad of ['notes-app', 'https://evil.com/octo/notes-app', 'cw/..', '--upload-pack=x/y', 'octo/notes app', 'https://github.com/cw/p/tree/main', ''])
+  for (const bad of ['sample', 'https://evil.com/cw/sample', 'cw/..', '--upload-pack=x/y', 'cw/sam ple', 'https://github.com/cw/p/tree/main', ''])
     expect(parseRepo(bad)).toBeNull();
 });
 
 it('asks once, approves late, and continues the task exactly once', async () => {
   const f = await fixture();
   const run = await f.start();
-  expect((await run.repo('octo/notes-app')).status).toContain('Waiting for approval');
-  expect((await run.repo('https://github.com/octo/notes-app.git')).status).toContain('Waiting');
+  expect((await run.repo('cw/sample')).status).toContain('Waiting for approval');
+  expect((await run.repo('https://github.com/cw/sample.git')).status).toContain('Waiting');
   expect(f.cards()).toHaveLength(1);
   // A later turn joins the same card and replaces the earlier turn as the one to continue.
   run.end();
   const again = await f.start();
-  await again.repo('git@github.com:octo/notes-app.git');
+  await again.repo('git@github.com:cw/sample.git');
   expect(f.cards()).toHaveLength(1);
   again.end();
   await f.approve(f.cards()[0]);
   expect(f.queued()).toHaveLength(1);
-  expect(f.access.list(f.agent.id)).toMatchObject([{ label: 'octo/notes-app', available: true }]);
+  expect(f.access.list(f.agent.id)).toMatchObject([{ label: 'cw/sample', available: true }]);
   expect(f.git.filter((a) => a.includes('clone'))).toHaveLength(1);
   const followup = f.s.one('SELECT * FROM messages WHERE id=?', f.queued()[0].message_id);
   expect(followup.text).toContain('Continue the original task');
   expect(f.s.setting('message.internal.' + followup.id)).toBe(true);
   // The continued turn already has it.
   const next = await f.start();
-  expect((await next.repo('octo/notes-app')).path).toBeTruthy();
+  expect((await next.repo('cw/sample')).path).toBeTruthy();
   expect(f.cards()).toHaveLength(0);
 });
 
@@ -102,20 +102,20 @@ it('hands a quick approval straight to the running task', async () => {
   const f = await fixture();
   f.waitMs.value = 15000;
   const run = await f.start();
-  const asking = run.repo('octo/notes-app');
+  const asking = run.repo('cw/sample');
   await expect.poll(() => f.cards().length).toBe(1);
   await f.approve(f.cards()[0]);
-  expect(await asking).toMatchObject({ status: expect.stringContaining('ready to use now'), label: 'octo/notes-app' });
+  expect(await asking).toMatchObject({ status: expect.stringContaining('ready to use now'), label: 'cw/sample' });
   expect(f.queued()).toHaveLength(0);
 });
 
 it('drops the wake-up when the running task finds the approval itself', async () => {
   const f = await fixture();
   const run = await f.start();
-  await run.repo('octo/notes-app');
+  await run.repo('cw/sample');
   await f.approve(f.cards()[0]);
   expect(f.queued()).toHaveLength(1);
-  expect((await run.repo('octo/notes-app')).path).toBeTruthy();
+  expect((await run.repo('cw/sample')).path).toBeTruthy();
   expect(f.queued()).toHaveLength(0);
 });
 
@@ -123,7 +123,7 @@ it('gives a sandboxed agent the folder on its automatic next turn', async () => 
   const f = await fixture('auto');
   f.waitMs.value = 15000;
   const run = await f.start();
-  const asking = run.repo('octo/notes-app');
+  const asking = run.repo('cw/sample');
   await expect.poll(() => f.cards().length).toBe(1);
   await f.approve(f.cards()[0]);
   expect((await asking).status).toContain('next turn');
@@ -133,7 +133,7 @@ it('gives a sandboxed agent the folder on its automatic next turn', async () => 
 it('survives a restart', async () => {
   const f = await fixture();
   const run = await f.start();
-  await run.repo('octo/notes-app');
+  await run.repo('cw/sample');
   f.supervisor.active.clear();
   const restarted = new Supervisor(f.s);
   restarted.maintenance = true;
@@ -153,7 +153,7 @@ it('checks a repository before asking, and keeps a failed copy ready to try agai
   expect((await run.repo('not a repo')).error).toContain('owner/name');
   expect(f.cards()).toHaveLength(0);
   f.setFail('');
-  await run.repo('octo/notes-app');
+  await run.repo('cw/sample');
   run.end();
   f.setFail('clone');
   await expect(f.approve(f.cards()[0])).rejects.toThrow('network down');
@@ -167,9 +167,9 @@ it('checks a repository before asking, and keeps a failed copy ready to try agai
 it('does not re-ask after a no, and cancels when the human stops the run', async () => {
   const f = await fixture();
   const run = await f.start();
-  await run.repo('octo/notes-app');
+  await run.repo('cw/sample');
   await f.supervisor.resolve(f.user.id, f.cards()[0].id, 1, { allow: false });
-  expect((await run.repo('octo/notes-app')).status).toContain('declined');
+  expect((await run.repo('cw/sample')).status).toContain('declined');
   expect(f.cards()).toHaveLength(0);
   expect(f.queued()).toHaveLength(0);
   await run.repo('cw/other');
@@ -184,7 +184,7 @@ it('adds folders alongside each other, and removes them on request', async () =>
   const ask = () => run.call('workspace_request_project_access', { type: 'directory', reason: 'x', suggestedPath: folder });
   await ask();
   await f.approve(f.cards()[0], { path: tmpdir() }); // cannot be swapped for another path
-  await run.repo('octo/notes-app');
+  await run.repo('cw/sample');
   await f.approve(f.cards()[0]);
   const grants = f.access.list(f.agent.id);
   expect(grants.map((g) => g.type)).toEqual(['directory', 'github_repo']);

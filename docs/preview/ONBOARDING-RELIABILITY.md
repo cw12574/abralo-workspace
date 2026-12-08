@@ -16,7 +16,7 @@ Review and fault injection found an unhandled Codex stdin error path capable of 
 - Codex defaults to browser sign-in, offers device-code fallback, serializes login operations and supports cancellation. Polling is bounded and non-overlapping; returning to the tab refreshes status.
 - Claude login has a deadline and cancellation, publishes late-arriving sign-in URLs, and is terminated on app shutdown. Claude status distinguishes structured signed-out results from runtime failure.
 - Browser errors identify service reachability, request timeout and expired workspace sessions. Mutating requests are not silently retried.
-- Setup preserves name, provider and objectives in this tab's session storage across reloads. No credentials, codes or sign-in URLs are persisted there.
+- Setup preserves your name, the first employee and provider in this tab's session storage across reloads. No credentials, codes or sign-in URLs are persisted there.
 - OpenCode onboarding requires a model from its connected-provider catalog.
 - Bundled Claude lookup supports pnpm symlinks and prefers the pinned binary. CI includes clean-profile native probes and browser fault injection against packaged web assets on all four target runners.
 

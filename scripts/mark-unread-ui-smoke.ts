@@ -16,7 +16,7 @@ const make = (name: string) =>
   store.createEmployee(owner.id, { name, role: 'Engineering', harness: 'codex', model: '', cwd: '', instructions: '' });
 const [builder, reviewer, asker] = ['Builder', 'Reviewer', 'Asker'].map(make);
 for (const e of [builder, reviewer]) store.addMessage(e.dmId, owner.id, 'Tester', 'human', 'Hello ' + e.name);
-const { app, supervisor } = await createApp(store);
+const { app, supervisor } = await createApp(store, { staticRoot: process.env.CONNECTIONS_STATIC_ROOT });
 // Never start a real agent from this check.
 supervisor.adapters.codex = {
   info: async () => ({}) as any,

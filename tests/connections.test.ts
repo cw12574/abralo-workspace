@@ -9,7 +9,6 @@ import { Store, uid, hash } from '../apps/service/src/store.js';
 import { ConnectionBroker, registerConnectionRoutes } from '../apps/service/src/connections.js';
 import { Supervisor } from '../apps/service/src/supervisor.js';
 import { registerWorkspaceTools } from '../apps/service/src/workspace-tools.js';
-import { Goals } from '../apps/service/src/goals.js';
 
 const cleanup: (() => Promise<void>)[] = [];
 vi.setConfig({ testTimeout: 15000 });
@@ -63,43 +62,6 @@ function fixture(harness: 'codex' | 'claude' | 'opencode' = 'codex', service = '
 }
 
 describe('durable connected actions', () => {
-  it('reuses a confirmed write across goal sessions after a restart instead of executing it again', async () => {
-    const { s, user, employee, broker, id, run, provider } = fixture();
-    const goals = new Goals(s);
-    const goal = goals.create(user.id, {
-      title: 'Publish the prepared result',
-      leadAgentId: employee.id,
-      start: true,
-    });
-    s.run(
-      'INSERT INTO goal_cycles(message_id,goal_id,employee_id,created_at) VALUES(?,?,?,?)',
-      run.message_id,
-      goal.id,
-      employee.id,
-      new Date().toISOString(),
-    );
-    const first = broker.actions.request(run, id, 'write', { item: 1 });
-    broker.actions.decide(first.actionId, user.id, true);
-    await Promise.all([...broker.actions.inflight]);
-    expect(provider).toHaveBeenCalledTimes(1);
-    const next = { ...run, id: uid(), message_id: uid() };
-    s.run(
-      'INSERT INTO goal_cycles(message_id,goal_id,employee_id,created_at) VALUES(?,?,?,?)',
-      next.message_id,
-      goal.id,
-      employee.id,
-      new Date().toISOString(),
-    );
-    const restarted = new ConnectionBroker(s, () => 'http://localhost');
-    try {
-      const receipt = restarted.actions.request(next, id, 'write', { item: 1 });
-      expect(receipt.actionId).toBe(first.actionId);
-      expect(receipt.status).toBe('succeeded');
-      expect(s.all('SELECT * FROM connection_actions')).toHaveLength(1);
-    } finally {
-      await restarted.close();
-    }
-  });
   it('dismisses and restores a card without changing its action or executing it', async () => {
     const { s, user, broker, id, run, provider } = fixture();
     const action = broker.actions.request(run, id, 'write', {});
@@ -161,28 +123,6 @@ describe('durable connected actions', () => {
       'Action unavailable',
     );
     expect(broker.actions.isDismissed(broker.actions.get(action.actionId, user.id))).toBe(false);
-  });
-  it('does not dispatch a prepared action after its goal was paused', () => {
-    const { s, user, employee, broker, id, run, provider } = fixture();
-    const goals = new Goals(s);
-    const goal = goals.create(user.id, {
-      conversationId: employee.dmId,
-      title: 'Launch',
-      success: 'Release verified',
-      start: true,
-    });
-    s.run(
-      'INSERT INTO goal_cycles(message_id,goal_id,employee_id,created_at) VALUES(?,?,?,?)',
-      run.message_id,
-      goal.id,
-      employee.id,
-      new Date().toISOString(),
-    );
-    const action = broker.actions.request(run, id, 'write', {});
-    goals.change(goal.id, user.id, { version: goal.version, status: 'paused' });
-    expect(() => broker.actions.decide(action.actionId, user.id, true)).toThrow(/goal was stopped/);
-    expect(provider).not.toHaveBeenCalled();
-    expect(broker.actions.get(action.actionId, user.id).state).toBe('awaiting_approval');
   });
   it('resumes the original task once after its harness turn has ended', async () => {
     const { s, broker, run, employee, user, id } = fixture();

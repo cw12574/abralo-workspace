@@ -103,7 +103,7 @@ it('shows a run cut off by a restart', async () => {
   expect(await f.dot()).toBe(0);
 });
 
-it('keeps approvals, sign-ins and proposals on after reading, until dealt with', async () => {
+it('keeps approvals and sign-ins on after reading, until dealt with', async () => {
   const f = await fixture();
   const run = f.start();
   const decision = uid();
@@ -132,38 +132,6 @@ it('keeps approvals, sign-ins and proposals on after reading, until dealt with',
   f.s.run("UPDATE connection_actions SET state='declined' WHERE id=?", action);
   expect(await f.dot()).toBe(0);
 
-  f.s.set('proposals.' + f.user.id, [{ id: uid(), conversationId: f.agent.dmId, createdAt: now() }]);
-  expect(await f.dot()).toBe(1);
-  await new Promise((r) => setTimeout(r, 5));
-  f.s.addMessage(f.agent.dmId, f.user.id, f.user.name, 'human', 'Not now');
-  expect(await f.dot()).toBe(0);
-});
-
-it('keeps automatic goal sessions quiet until the goal asks or completes', async () => {
-  const f = await fixture();
-  const goal = uid();
-  f.s.run('INSERT INTO goals(id,owner_id,conversation_id,title,success,created_at,updated_at,lead_agent_id) VALUES(?,?,?,?,?,?,?,?)', goal, f.user.id, f.agent.dmId, 'Launch', 'Live', now(), now(), f.agent.id);
-  f.s.run("INSERT INTO goal_execution(goal_id,state,updated_at) VALUES(?,'queued',?)", goal, now());
-  const run = f.start('running', 'system');
-  f.s.run('INSERT INTO goal_cycles(message_id,goal_id,employee_id,created_at) VALUES(?,?,?,?)', run.request.id, goal, f.agent.id, now());
-  f.finish(run, 'completed');
-  expect(await f.dot()).toBe(0);
-  // A goal's question is an ordinary message: reading it clears the dot, as it would without a goal.
-  f.s.run("UPDATE goal_execution SET state='needs_input',question='Which region?' WHERE goal_id=?", goal);
-  f.s.addMessage(f.agent.dmId, f.agent.id, f.agent.name, 'agent', '@Chris — Launch\n\nWhich region?');
-  expect(await f.dot()).toBe(1);
-  await f.read();
-  expect(await f.dot()).toBe(0);
-  f.s.run("UPDATE goal_execution SET state='queued',question='' WHERE goal_id=?", goal);
-  expect(await f.dot()).toBe(0);
-  f.s.addMessage(f.agent.dmId, f.agent.id, f.agent.name, 'agent', 'Completed: Launch');
-  expect(await f.dot()).toBe(1);
-  await f.read();
-  // Your own answer to a goal gets a normal finished reply.
-  const answer = f.start();
-  f.s.run('INSERT INTO goal_cycles(message_id,goal_id,employee_id,created_at) VALUES(?,?,?,?)', answer.request.id, goal, f.agent.id, now());
-  f.finish(answer, 'completed');
-  expect(await f.dot()).toBe(1);
 });
 
 it('ignores briefs between agents', async () => {
@@ -212,7 +180,7 @@ it('says which unread items reading would clear', async () => {
   expect(w.employees[0]).toMatchObject({ attentionUnread: 1, attentionReadable: false, markedUnread: false });
 });
 
-it('clears the dot when a connection request or team proposal is declined', async () => {
+it('clears the dot when a connection request is declined', async () => {
   const f = await fixture();
   const run = f.start('completed');
   const request = f.broker.request({ id: run.id, user_id: f.user.id, employee_id: f.agent.id, conversation_id: f.agent.dmId, message_id: run.request.id }, 'railway', 'read');
@@ -221,11 +189,4 @@ it('clears the dot when a connection request or team proposal is declined', asyn
   const declined = await f.app.inject({ method: 'POST', url: `/api/connections/${request.requestId}/decline`, headers: f.headers, payload: { block: false } });
   expect(declined.statusCode).toBe(200);
   expect(await f.dot()).toBe(0);
-  const proposal = { id: uid(), version: 1, conversationId: f.agent.dmId, chiefId: f.agent.id, employees: [{ name: 'Editor' }], approved: false, createdAt: now() };
-  f.s.set('proposals.' + f.user.id, [proposal]);
-  expect(await f.dot()).toBe(1);
-  const no = await f.app.inject({ method: 'POST', url: `/api/proposals/${proposal.id}/decline`, headers: f.headers, payload: {} });
-  expect(no.statusCode).toBe(200);
-  expect(await f.dot()).toBe(0);
-  expect(f.s.setting('proposal.declinedNotes.' + f.agent.id)[0].text).toMatch(/declined your proposal to create Editor/);
 });

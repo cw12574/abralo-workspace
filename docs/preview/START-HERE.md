@@ -1,6 +1,6 @@
 # Getting started with Abralo
 
-Abralo runs on your own computer. Your conversations, goals and files stay on your machine; model requests go only to the AI provider you sign in with, using that account's allowance.
+Abralo runs on your own computer. Your conversations and files stay on your machine; model requests go only to the AI provider you sign in with, using that account's allowance.
 
 ## What you need
 
@@ -51,14 +51,14 @@ Open **Abralo** from your application menu. Do not use `sudo`.
 ## First run
 
 1. Tell Abralo your name.
-2. Connect your Chief of Staff to Codex, Claude Code or OpenCode. Choose **Sign in** and finish in the browser tab that opens; for Codex, enter the code shown. Abralo notices when you're signed in. Never paste passwords or API keys into ordinary chat.
-3. Add one or two outcomes you'd like to work towards, then start the conversation.
+2. Create your first employee: pick a ready-made one, such as Inbox Helper, or give it a name and say what it should help with.
+3. Connect it to Codex, Claude Code or OpenCode. Choose **Sign in** and finish in the browser tab that opens; for Codex, enter the code shown. Abralo notices when you're signed in. Never paste passwords or API keys into ordinary chat.
+
+You land in its conversation. A ready-made employee's suggested request waits in the message box for you to change or send.
 
 A good first request:
 
 > Help me plan something I'm working on this week. Ask me what you need, then write a one-page plan.
-
-To make something lasting, ask your Chief of Staff to **make it a goal**. You'll see it on the Goals page with its lead, success check and next step.
 
 ## Good to know
 

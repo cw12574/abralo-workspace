@@ -7,8 +7,26 @@ import {
   prepareNativeNotifications,
   sendNativeNotification,
 } from './native-notifications.js';
-const defaultPreferences = { enabled: true, sound: true, privatePreview: false };
-export async function registerNotifications(app: any, s: Store) {
+import { awayFromComputer } from './presence.js';
+/** `phone`: alert paired phones only once you step away from the computer, or always. */
+const defaultPreferences = { enabled: true, sound: true, privatePreview: false, phone: 'away' as 'away' | 'always' };
+const finishedStates = ['completed', 'failed', 'provider_limited'];
+/**
+ * `isLive` says whether a run's agent process is still going. A harness can report a
+ * turn as done and then carry on (background commands, sub-tasks, a wake-up), so a
+ * live run's "finished" alert waits for `run.stopped`, when the process has ended.
+ */
+/** The stored subscription without Abralo's own marks, as web-push expects it. */
+const subscriptionOf = (row: any) => {
+  const { phone: _phone, ...subscription } = JSON.parse(row.data);
+  return subscription;
+};
+export async function registerNotifications(
+  app: any,
+  s: Store,
+  isLive: (runId: string) => boolean = () => false,
+  away: () => Promise<boolean> = () => awayFromComputer(),
+) {
   if (!s.setting('inbox.backfilled')) {
     for (const row of s.all(
       "SELECT m.* FROM messages m LEFT JOIN runs r ON r.id=m.run_id WHERE m.kind<>'system' AND m.superseded=0 AND length(m.text)>0 AND (m.run_id IS NULL OR r.state='completed') ORDER BY m.seq DESC LIMIT 200",
@@ -28,11 +46,17 @@ export async function registerNotifications(app: any, s: Store) {
     browserSubscriptions: s.one('SELECT COUNT(*) n FROM subscriptions WHERE user_id=?', req.user.id)
       .n,
     lastDelivery: s.setting('notifications.delivery.' + req.user.id, null),
-    preferences: s.setting('notifications.' + req.user.id, defaultPreferences),
+    preferences: { ...defaultPreferences, ...s.setting('notifications.' + req.user.id, defaultPreferences) },
   }));
   app.put('/api/notifications', async (req: any) => {
+    const previous = { ...defaultPreferences, ...s.setting('notifications.' + req.user.id, defaultPreferences) };
     const p = z
-      .object({ enabled: z.boolean(), sound: z.boolean(), privatePreview: z.boolean() })
+      .object({
+        enabled: z.boolean(),
+        sound: z.boolean(),
+        privatePreview: z.boolean(),
+        phone: z.enum(['away', 'always']).default(previous.phone),
+      })
       .parse(req.body);
     s.set('notifications.' + req.user.id, p);
     s.emit('notifications.preferences', null, p, req.user.id);
@@ -48,7 +72,9 @@ export async function registerNotifications(app: any, s: Store) {
     for (const row of s.all('SELECT * FROM subscriptions WHERE user_id=?', req.user.id))
       if (JSON.parse(row.data).endpoint === data.endpoint)
         s.run('DELETE FROM subscriptions WHERE id=?', row.id);
-    s.run('INSERT INTO subscriptions VALUES(?,?,?)', uid(), req.user.id, JSON.stringify(data));
+    // A paired phone's subscription is marked, so it is alerted as a phone and removed with it.
+    const stored = req.phone ? { ...data, phone: req.phone } : data;
+    s.run('INSERT INTO subscriptions VALUES(?,?,?)', uid(), req.user.id, JSON.stringify(stored));
     return { ok: true };
   });
   app.delete('/api/notifications/subscribe', async (req: any) => {
@@ -76,10 +102,11 @@ export async function registerNotifications(app: any, s: Store) {
     return { ok: true };
   });
   // A delivery still in flight at shutdown must not touch the closed database.
-  const sendBrowserPush = (event: any, prefs: any) => {
+  const sendBrowserPush = (event: any, prefs: any, phones = false) => {
     if (!s.db.open) return;
     let attempted = false;
     for (const row of s.all('SELECT * FROM subscriptions WHERE user_id=?', event.userId)) {
+      if (!!JSON.parse(row.data).phone !== phones) continue;
       attempted = true;
       const payload = {
         id: event.payload.id,
@@ -90,7 +117,7 @@ export async function registerNotifications(app: any, s: Store) {
         silent: !prefs.sound,
       };
       void webpush
-        .sendNotification(JSON.parse(row.data), JSON.stringify(payload), {
+        .sendNotification(subscriptionOf(row), JSON.stringify(payload), {
           TTL: 3600,
           topic: 'msg-' + event.payload.id.replace(/-/g, '').slice(0, 28),
         })
@@ -99,13 +126,15 @@ export async function registerNotifications(app: any, s: Store) {
           if (e.statusCode === 404 || e.statusCode === 410)
             s.run('DELETE FROM subscriptions WHERE id=?', row.id);
           s.set('notifications.delivery.' + event.userId, {
-            channel: 'browser',
+            channel: phones ? 'phone' : 'browser',
             at: Date.now(),
             error: String(e.message || e),
           });
           console.error('Browser notification failed:', e);
         });
     }
+    // Phone alerts go alongside the computer's, so they don't overwrite its delivery record.
+    if (phones) return;
     s.set('notifications.delivery.' + event.userId, {
       channel: attempted ? 'browser' : 'none',
       at: Date.now(),
@@ -129,26 +158,37 @@ export async function registerNotifications(app: any, s: Store) {
     let event = source;
     let required = false;
     if (
-      source.type === 'run.changed' &&
-      ['completed', 'failed', 'provider_limited'].includes(
-        source.payload.state,
-      )
+      (source.type === 'run.changed' && finishedStates.includes(source.payload.state)) ||
+      source.type === 'run.stopped'
     ) {
-      const run = source.payload;
-      if (s.setting('briefing.message.' + run.message_id)) return;
+      // While the agent's process is still running, "done" may not be the end:
+      // the alert waits for run.stopped.
+      if (source.type === 'run.changed' && isLive(source.payload.id)) return;
+      const run = s.one('SELECT * FROM runs WHERE id=?', source.payload.id) || source.payload;
+      if (!finishedStates.includes(run.state)) return;
       const employee = s.employee(run.employee_id);
+      const id = run.response_id || run.id;
+      // Show the reply itself when there is one, as the message alert would.
+      const reply =
+        run.state === 'failed'
+          ? ''
+          : s.setting('run.sharedText.' + run.id, '') ||
+            s.one('SELECT text FROM messages WHERE id=?', id)?.text ||
+            '';
       event = {
         ...source,
+        conversationId: run.conversation_id,
         userId: run.user_id,
         payload: {
-          id: run.response_id || run.id,
+          id,
           authorName: employee?.name || 'Abralo',
           text:
-            run.state === 'completed'
+            reply.trim() ||
+            (run.state === 'completed'
               ? 'Finished a turn.'
               : run.state === 'provider_limited'
                 ? 'Paused because of a provider limit.'
-                : 'Turn failed.',
+                : 'Turn failed.'),
           threadId: s.one('SELECT thread_id FROM messages WHERE id=?', run.message_id)?.thread_id,
         },
       };
@@ -156,7 +196,6 @@ export async function registerNotifications(app: any, s: Store) {
     } else if (
       source.type === 'decision.created' ||
       source.type === 'connection.requested' ||
-      source.type === 'proposal.created' ||
       (source.type === 'connection.action' && source.payload.state === 'awaiting_approval')
     ) {
       event = {
@@ -187,8 +226,12 @@ export async function registerNotifications(app: any, s: Store) {
     }
     const timer = setTimeout(() => {
       pending.delete(key);
-      const prefs = s.setting('notifications.' + event.userId, defaultPreferences);
+      const prefs = { ...defaultPreferences, ...s.setting('notifications.' + event.userId, defaultPreferences) };
       if (!prefs.enabled) return;
+      if (s.one("SELECT 1 FROM subscriptions WHERE user_id=? AND json_extract(data,'$.phone') IS NOT NULL", event.userId))
+        void (prefs.phone === 'always' ? Promise.resolve(true) : away())
+          .catch(() => true)
+          .then((isAway) => isAway && sendBrowserPush(event, prefs, true));
       if (nativeNotificationsAvailable(s, event.userId)) {
         let failed = false;
         void sendNativeNotification(

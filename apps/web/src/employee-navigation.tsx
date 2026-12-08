@@ -22,23 +22,6 @@ export function WorkspaceMark({ size = 20, name = '' }: { size?: number; name?: 
   );
 }
 
-// Familiar target and microphone silhouettes, built from the portraits' small blocks.
-const navigationPixels = {
-  goals: ['001111100', '010000010', '100111001', '101000101', '101010101', '101000101', '100111001', '010000010', '001111100'],
-  briefing: ['000111000', '001111100', '101111101', '101111101', '100111001', '010000010', '001111100', '000010000', '001111100'],
-};
-
-export function NavigationMark({ kind }: { kind: keyof typeof navigationPixels }) {
-  return (
-    <svg className="navigation-mark" width="26" height="26" viewBox="0 0 11 11" aria-hidden="true">
-      <rect width="11" height="11" rx="1.6" fill="var(--tint)" />
-      {navigationPixels[kind].flatMap((row, y) => [...row].map((pixel, x) =>
-        pixel === '1' ? <rect key={`${x}-${y}`} x={x + 1} y={y + 1}
-          width=".8" height=".8" rx=".1" fill="currentColor" /> : null,
-      ))}
-    </svg>
-  );
-}
 
 export function AgentNavigationRow({
   employee,

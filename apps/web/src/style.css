@@ -356,22 +356,6 @@ small,
   min-height: 36px;
   margin: 2px 0;
 }
-.workspace-destinations {
-  display: grid;
-  gap: var(--space-1);
-  padding-bottom: var(--space-4);
-}
-.sidebar .workspace-destinations > .nav-row {
-  margin: 0;
-  gap: var(--space-2);
-}
-.sidebar .workspace-destinations + .nav-title {
-  margin-top: 0;
-}
-.navigation-mark {
-  flex-shrink: 0;
-  color: var(--accent);
-}
 .nav-item {
   display: flex;
   align-items: center;
@@ -606,7 +590,6 @@ dialog.confirm-workspace-action {
     padding: 4px 10px;
     margin: 1px 0;
   }
-  .sidebar .navigation-mark,
   .sidebar .employee-row .avatar {
     width: 24px !important;
     height: 24px !important;
@@ -1953,13 +1936,13 @@ dialog.confirm-workspace-action {
   color: var(--muted);
   font-size: 12px;
 }
-.proposal-actions {
+.card-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
 }
-.proposal-actions .quiet-button {
+.card-actions .quiet-button {
   color: var(--muted);
 }
 .decline-actions {
@@ -1971,7 +1954,7 @@ dialog.confirm-workspace-action {
 .decline-actions .quiet-button {
   color: var(--muted);
 }
-/* A declined request or proposal, folded to one line where it was. */
+/* A declined request, folded to one line where it was. */
 .declined-note {
   display: flex;
   align-items: center;
@@ -2227,68 +2210,14 @@ dialog:has(.usage-content) {
 .inline-card p {
   font-size: 13px;
 }
-.inline-card .primary {
+/* Buttons side by side in a card read as one set. */
+.inline-card .primary,
+.inline-card .secondary {
   font-size: 12px;
 }
 .inline-card small {
   display: block;
   margin-top: 10px;
-}
-.proposal {
-  width: min(100%, 700px);
-  padding: 16px 18px;
-  border-radius: 3px 10px 10px 3px;
-  box-shadow:
-    3px 3px 0 var(--side),
-    4px 4px 0 var(--line);
-}
-.proposal-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-.proposal-heading .eyebrow {
-  margin: 0 0 4px;
-}
-.proposal-heading p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-.proposal-count,
-.proposal-section-label {
-  color: var(--muted);
-  font: 10px var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.proposed-person {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-}
-.proposed-person + .proposed-person {
-  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
-}
-.proposed-person strong {
-  font-size: 13px;
-  font-weight: 500;
-}
-.proposed-person small {
-  display: block;
-  margin: 2px 0 0;
-  color: var(--muted);
-  line-height: 1.4;
-}
-.proposal .primary {
-  margin-top: var(--space-3);
-}
-.proposal > small {
-  margin-top: var(--space-2);
-  color: var(--muted);
 }
 .form-actions {
   display: flex;
@@ -2805,82 +2734,6 @@ progress {
 }
 .step-2 .setup-copy > p {
   margin-bottom: 20px;
-}
-.objective-entry {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.objective-entry legend {
-  margin-bottom: 5px;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 500;
-}
-.objective-hint {
-  margin: 0 0 12px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.objective-list {
-  display: grid;
-  gap: 8px;
-}
-.objective-row {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 28px;
-  align-items: start;
-  gap: 7px;
-  min-width: 0;
-  padding: 5px 7px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--raised);
-  transition:
-    border-color 140ms,
-    background 140ms;
-}
-.objective-row:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 70%, var(--line));
-  background: color-mix(in srgb, var(--tint) 24%, var(--raised));
-}
-.objective-index {
-  padding-top: 9px;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 10px;
-  text-align: center;
-}
-.objective-row textarea {
-  min-height: 62px;
-  padding: 8px 5px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  font-size: 13px;
-  line-height: 1.5;
-  resize: vertical;
-}
-.objective-row textarea:focus-visible {
-  outline-offset: 0;
-}
-.objective-row textarea::placeholder {
-  color: var(--muted);
-  opacity: 0.9;
-}
-.objective-remove {
-  margin-top: 2px;
-  color: var(--muted);
-}
-.objective-add {
-  margin: 8px 0 4px;
-}
-.objective-error {
-  margin: 6px 0 0;
-  color: var(--red);
-  font-size: 12px;
 }
 @media (max-height: 760px) {
   .onboarding > header {
@@ -3647,6 +3500,9 @@ dialog.workspace-settings-dialog {
 .settings-scroll > .secondary {
   margin-top: 16px;
 }
+.permission-label-short {
+  display: none;
+}
 .permission-trigger {
   font-size: 12px;
   padding: 4px 8px;
@@ -4312,7 +4168,15 @@ dialog form > button {
   max-height: 160px;
   overflow: auto;
 }
-.friend-request .proposal-actions {
+.friend-request {
+  width: min(100%, 700px);
+  padding: 16px 18px;
+  border-radius: 3px 10px 10px 3px;
+  box-shadow:
+    3px 3px 0 var(--side),
+    4px 4px 0 var(--line);
+}
+.friend-request .card-actions {
   flex-wrap: wrap;
 }
 .friends-join {
@@ -4406,4 +4270,48 @@ dialog form > button {
   margin: 0;
   font-family: var(--mono);
   overflow-wrap: anywhere;
+}
+
+/* Touch screens: a message's actions appear when you tap it (see installTouchReveal). */
+@media (hover: none) {
+  .message .message-actions {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 160ms ease;
+  }
+  .message.touched .message-actions,
+  .message .message-actions:focus-within {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+/* Full screen on a phone (Home Screen app): keep clear of the notch and the home bar. */
+@media (max-width: 720px) {
+  .main {
+    padding-top: env(safe-area-inset-top);
+  }
+  .sidebar {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* Dictation: the microphone glows while it listens. */
+.composer .dictate.listening {
+  color: var(--accent);
+  background: var(--tint);
+  box-shadow: 0 0 0 0 var(--accent);
+  animation: dictate-listen 1.6s ease-out infinite;
+}
+.dictate-error {
+  font-size: 12px;
+  color: var(--muted);
+}
+@keyframes dictate-listen {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
 }

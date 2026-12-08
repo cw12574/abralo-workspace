@@ -1,0 +1,516 @@
+/*
+ * Abralo on a phone.
+ *
+ * The desktop layout is dense: small type, an avatar gutter down the left, a
+ * toolbar of controls. On a phone the same choices waste the width you have and
+ * shrink the words you came to read. This layer keeps the same parts and the
+ * same voice, and changes only what the hand and eye need:
+ *
+ *   - Words at reading size: 16px body, nothing a person must read below 12px.
+ *   - The full width for the conversation: the avatar sits in the name line,
+ *     not in a column of its own.
+ *   - Every control at least 40px, primary actions 48px and within thumb reach.
+ *   - Fields at 16px, so Safari never zooms the page when you tap one.
+ *   - Dialogs rise from the bottom as sheets, the way the phone's own do.
+ *   - Clear of the notch and the home bar, and the page never drifts or bounces.
+ */
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+@media (max-width: 720px) {
+  :root {
+    --phone-edge: 16px;
+    --phone-header: 56px;
+  }
+  body {
+    overscroll-behavior: none;
+  }
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* The keyboard shrinks what you can see; the app shrinks with it (see installPhoneViewport). */
+  .workspace {
+    height: var(--app-height, 100dvh);
+  }
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  /* ------------------------------------------------------------- header */
+  .conversation-header {
+    height: calc(var(--phone-header) + 1px);
+    min-height: calc(var(--phone-header) + 1px);
+    padding: 0 6px 0 4px;
+    gap: 4px;
+  }
+  .conversation-header .icon,
+  .conversation-header .mobile-menu {
+    width: 44px;
+    min-height: 44px;
+  }
+  .conversation-identity {
+    gap: 10px;
+    flex: 1;
+    justify-content: flex-start;
+    min-height: 44px;
+  }
+  .conversation-header .avatar.agent,
+  .conversation-header .avatar.human {
+    width: 32px !important;
+    height: 32px !important;
+  }
+  .conversation-header h1 {
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.2px;
+    margin: 0 0 1px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .conversation-header p {
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .conversation-header > div,
+  .conversation-identity > div {
+    min-width: 0;
+  }
+  .thread {
+    top: calc(var(--phone-header) + 1px);
+  }
+
+  /* ------------------------------------------------------------ messages */
+  .message-scroll {
+    padding: 8px 0 12px;
+    scrollbar-gutter: auto;
+  }
+  /* The avatar joins the name line, so the words get the whole width. */
+  .message {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    column-gap: 10px;
+    row-gap: 0;
+    align-items: center;
+    padding: 12px var(--phone-edge);
+  }
+  .message > .avatar {
+    grid-row: 1;
+    grid-column: 1;
+    width: 24px !important;
+    height: 24px !important;
+    font-size: 11px;
+  }
+  .message-content {
+    display: contents;
+  }
+  .message-content > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .message-content > .message-meta {
+    grid-row: 1;
+    grid-column: 2;
+    min-height: 24px;
+    margin: 0;
+    gap: 8px;
+  }
+  .message-content > .message-meta + * {
+    margin-top: 6px;
+  }
+  .message-meta strong {
+    font-size: 15px;
+    font-weight: 600;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .message-meta time {
+    font-size: 12px;
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
+    margin-left: auto;
+  }
+  .message-meta time {
+    flex: none;
+  }
+  /* The avatar already says who is an agent. */
+  .message-meta .agent-label {
+    display: none;
+  }
+  .message-origin {
+    font-size: 11px;
+    min-height: 24px;
+  }
+  /* Large enough to tap, without making the name line taller. */
+  .message-meta .message-actions {
+    margin: -6px 0;
+  }
+  .message-actions .icon {
+    width: 36px;
+    min-height: 36px;
+  }
+  .system-message {
+    font-size: 13px;
+  }
+
+  /* --------------------------------------------------------------- prose */
+  .prose {
+    font-size: 16px;
+    line-height: 1.55;
+  }
+  .prose p {
+    margin-bottom: 10px;
+  }
+  .prose ul,
+  .prose ol {
+    padding-left: 1.35em;
+  }
+  .prose h1,
+  .prose h2 {
+    font-size: 19px;
+  }
+  .prose h3 {
+    font-size: 17px;
+  }
+  .prose code {
+    font-size: 14px;
+  }
+  .prose .code-block pre,
+  .prose pre code {
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  .prose table {
+    font-size: 14px;
+  }
+  .prose td,
+  .prose th {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  /* ------------------------------------------------------ agent's steps */
+  .tool-group {
+    --step-row: 36px;
+  }
+  .tool-summary,
+  .tool-detail summary {
+    font-size: 14px;
+  }
+
+  /* ------------------------------------------- decisions (approve, etc.) */
+  .conversation-actions {
+    padding: 0 10px;
+  }
+  .inline-card {
+    border-radius: 16px;
+    padding: 16px;
+  }
+  .decision > strong {
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .decision p,
+  .decision summary {
+    font-size: 14px;
+  }
+  /* Two choices sit side by side, the safe one first. With a third, the main
+     action takes the full width and the others share the row beneath it. */
+  .decision .form-actions {
+    display: grid;
+    grid-template-columns: 1fr 1.5fr;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .decision .form-actions button {
+    min-height: 48px;
+    border-radius: 12px;
+    font-size: 16px;
+    white-space: normal;
+  }
+  .decision .form-actions:has(> button:nth-child(3)) > .primary {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+  .decision .form-actions > button:only-child {
+    grid-column: 1 / -1;
+  }
+
+  /* ------------------------------------------------------------ composer */
+  .composer-wrap {
+    padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
+  }
+  .composer {
+    border-radius: 22px;
+  }
+  .composer textarea {
+    font-size: 16px;
+    line-height: 1.4;
+    min-height: 44px;
+    padding: 12px 16px 2px;
+  }
+  .composer-controls {
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding: 0 6px 6px;
+  }
+  .composer-tools {
+    gap: 0;
+  }
+  .composer-controls .icon,
+  .composer-model-trigger {
+    width: 40px;
+    min-height: 40px;
+    border-radius: 20px;
+  }
+  /* Hints and labels that wrapped the bar onto a second row. */
+  .composer-steer-hint,
+  .composer-provider {
+    display: none;
+  }
+  .composer-hint {
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  /* The bar never grows past the field: the mode label is the part that gives way. */
+  .composer-controls > * {
+    min-width: 0;
+  }
+  .composer-tools,
+  .composer-actions {
+    flex: none;
+  }
+  .composer-runtime {
+    margin-left: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .composer .permission-trigger {
+    min-height: 40px;
+    min-width: 0;
+    padding: 0 8px 0 12px;
+    gap: 4px;
+    border-radius: 20px;
+    font-size: 14px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .composer .permission-trigger > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .composer .permission-trigger svg {
+    flex: none;
+  }
+  .permission-label {
+    display: none;
+  }
+  .permission-label-short {
+    display: inline;
+  }
+  /* While an agent works and nothing is typed, Stop takes Send's place: one
+     button, one meaning. Start typing and Send returns beside it. */
+  .composer-actions:has(.stop) .send:disabled {
+    display: none;
+  }
+  .composer-actions {
+    gap: 6px;
+    padding-left: 4px;
+    margin-left: 0;
+  }
+  /* Stop: a filled circle with a square in it, the same size as Send. While it
+     stands alone it is the main action, so it carries the weight. */
+  .composer .stop {
+    width: 40px;
+    min-height: 40px;
+    padding: 0;
+    border-radius: 20px;
+    font-size: 0;
+    gap: 0;
+    color: var(--paper);
+    background: var(--ink);
+    animation: phone-pop-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .composer .stop:hover {
+    color: var(--paper);
+    background: var(--ink);
+  }
+  .composer .stop svg {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+  }
+  /* Beside Send, Stop steps back so Send reads as the main action. */
+  .composer-actions:has(.send:not(:disabled)) .stop {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--ink) 9%, var(--raised));
+  }
+  .composer-controls .send {
+    width: 40px;
+    min-height: 40px;
+    border-radius: 20px;
+  }
+  .composer-controls .send:not(:disabled) {
+    color: var(--paper);
+    background: var(--accent);
+  }
+  .attachments {
+    padding: 10px 12px 0;
+  }
+
+  /* -------------------------------------------------------------- sidebar */
+  .sidebar {
+    width: min(320px, 86vw);
+    padding-left: 12px;
+    padding-right: 12px;
+    box-shadow: 0 0 40px #0003;
+    transition: transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .sidebar:not(.open) {
+    box-shadow: none;
+  }
+  .scrim {
+    background: #0006;
+    animation: phone-fade 200ms ease-out both;
+  }
+  .sidebar .nav-row {
+    min-height: 48px;
+    font-size: 16px;
+    border-radius: 10px;
+  }
+  .workspace-name {
+    min-height: 48px;
+  }
+  .workspace-name strong {
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .sidebar footer {
+    padding-top: 6px;
+  }
+  .sidebar footer .icon {
+    width: 44px;
+    min-height: 44px;
+  }
+
+  /* --------------------------------------------- sheets (every dialog) */
+  dialog[open] {
+    position: fixed;
+    inset: auto 0 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 12px);
+    border-radius: 18px 18px 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+    animation: phone-sheet 300ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  dialog.workspace-settings-dialog[open],
+  dialog.employee-settings-dialog[open] {
+    height: calc(100dvh - env(safe-area-inset-top) - 12px);
+    padding-bottom: 0;
+  }
+  dialog.workspace-settings-dialog .settings-footer,
+  dialog.workspace-settings-dialog footer {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  dialog::backdrop {
+    background: #0006;
+  }
+  dialog .form-actions button,
+  dialog footer button {
+    min-height: 44px;
+  }
+  dialog p {
+    font-size: 15px;
+  }
+
+  /* ------------------------------------------------------------ popovers */
+  .search-popover,
+  .notification-popover {
+    top: calc(env(safe-area-inset-top) + var(--phone-header) + 8px);
+  }
+
+  /* --------------------------------------------------------------- toast */
+  .toast {
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    border-radius: 14px;
+    font-size: 15px;
+  }
+}
+
+/* The narrowest phones (320pt): tighten the bar so the mode still reads whole. */
+@media (max-width: 359px) {
+  .composer-tools .icon,
+  .composer-model-trigger {
+    width: 36px !important;
+  }
+  .composer-actions {
+    gap: 4px;
+  }
+  .composer .permission-trigger {
+    padding: 0 6px 0 10px;
+  }
+}
+
+/* On a touch screen a message's actions take no room until it is tapped, so
+   the name line stays whole. */
+@media (hover: none) and (max-width: 720px) {
+  .message:not(.touched) .message-meta .message-actions:not(:focus-within) {
+    display: none;
+  }
+  .message.touched .message-meta .message-actions {
+    margin-left: auto;
+  }
+  .message.touched .message-meta .message-actions ~ time {
+    margin-left: 0;
+  }
+}
+
+/* Opened from a phone through the relay: things that would happen on the
+   computer instead (a folder picker opening on its screen) are not offered. */
+:root[data-remote='phone'] .composer-folder {
+  display: none;
+}
+
+@keyframes phone-sheet {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+@keyframes phone-pop-in {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+}
+@keyframes phone-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog[open],
+  .scrim,
+  .sidebar,
+  .composer .stop {
+    animation: none !important;
+    transition: none !important;
+  }
+}

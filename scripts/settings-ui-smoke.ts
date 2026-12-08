@@ -77,33 +77,6 @@ try {
   await expect.poll(() => page.title()).toContain(' · Workspace');
   mkdirSync('evidence', { recursive: true });
   await checkModelUpdates(page, store, supervisor, employee);
-  for (const count of [1, 2]) {
-    store.set('proposals.' + user.id, [{
-      id: uid(), version: 1, conversationId: employee.dmId, chiefId: employee.id,
-      purpose: 'Research customer needs', approved: false,
-      employees: Array.from({ length: count }, (_, i) => ({
-        name: i === 0 ? 'Researcher' : 'Designer', role: 'Understand customer needs', harness: 'codex',
-      })),
-    }]);
-    await page.goto(origin + '/?conversation=' + employee.dmId);
-    const card = page.locator('.proposal');
-    const action = card.getByRole('button', {
-      name: count === 1 ? 'Create this employee' : 'Create these employees', exact: true,
-    });
-    await expect(action).toBeVisible();
-    await expect(card.locator('.eyebrow')).toHaveText(count === 1 ? 'PROPOSED EMPLOYEE' : 'PROPOSED EMPLOYEES');
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 640 });
-      for (const theme of ['light', 'dark']) {
-        await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
-        await action.scrollIntoViewIfNeeded();
-        await expect(action).toBeInViewport();
-        expect(await card.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(false);
-        await page.screenshot({ path: `evidence/employee-proposal-${count}-${width}-${theme}.png` });
-      }
-    }
-  }
-  store.set('proposals.' + user.id, []);
   await page.setViewportSize({ width: 1280, height: 640 });
   await page.goto(origin + '/?conversation=' + employee.dmId);
   await checkAgentLifecycle(page, store);
@@ -141,7 +114,7 @@ try {
     await page.screenshot({ path: `evidence/settings-${theme}.png` });
     await page.locator('.settings-scroll').evaluate((el) => (el.scrollTop = el.scrollHeight));
     await page.screenshot({ path: `evidence/settings-device-${theme}.png` });
-    for (const tab of ['notifications', 'memory', 'accounts', 'schedules', 'general']) {
+    for (const tab of ['notifications', 'memory', 'providers', 'routines', 'general']) {
       await page
         .getByRole('navigation', { name: 'Settings sections' })
         .getByRole('button', { name: tab, exact: true })
@@ -213,6 +186,8 @@ try {
   await expect(page.locator('.sidebar nav')).not.toContainText('Rooms');
   await page.getByRole('button', { name: 'Add employee', exact: true }).click();
   await page.getByRole('button', { name: 'Human', exact: true }).click();
+  // Friends come first; inviting someone into this workspace is folded underneath.
+  await page.getByText('Or invite someone to use this workspace', { exact: true }).click();
   await page.getByRole('button', { name: 'Create invitation', exact: true }).click();
   const invitation = page.getByLabel('Invitation link');
   await expect(invitation).toBeVisible();

@@ -44,7 +44,7 @@ export class MessageBranches {
   constructor(
     private store: Store,
     private runs: {
-      cancel(userId: string, runId: string, source?: 'user' | 'goal' | 'limit'): void;
+      cancel(userId: string, runId: string, source?: 'user' | 'limit'): void;
       dispatch(): Promise<void> | void;
       active: Map<string, unknown>;
     },
@@ -121,18 +121,8 @@ export class MessageBranches {
         else if (['running', 'unknown'].includes(action.state))
           done.push(`${label} (outcome not confirmed)`);
       }
-      for (const work of s.all(
-        `SELECT title FROM work_items WHERE run_id IN (${placeholders(runIds)})`,
-        ...runIds,
-      ))
-        done.push(`Work card: ${work.title}`);
     }
     const messageIds = [row.id, ...later.map((m) => m.id)];
-    for (const goal of s.all(
-      `SELECT title FROM goals WHERE source_message_id IN (${placeholders(messageIds)})`,
-      ...messageIds,
-    ))
-      done.push(`Goal: ${goal.title}`);
     const notes = s.one(
       `SELECT COUNT(*) n FROM memories WHERE deleted=0 AND source_id IN (${placeholders(messageIds)})`,
       ...messageIds,
@@ -187,20 +177,6 @@ export class MessageBranches {
     );
   }
 
-  /** Work cards belong to the version that created them. */
-  private parkWork(id: string, from: number, to: number) {
-    const s = this.store;
-    s.run(
-      'UPDATE work_items SET request_message_id=? WHERE request_message_id=?',
-      `${id}:v${from}`,
-      id,
-    );
-    s.run(
-      'UPDATE work_items SET request_message_id=? WHERE request_message_id=?',
-      id,
-      `${id}:v${to}`,
-    );
-  }
 
   private stopRuns(userId: string, runs: any[]) {
     const s = this.store;
@@ -297,7 +273,6 @@ export class MessageBranches {
           );
       }
       this.recompute(row.conversation_id);
-      this.parkWork(id, from, to);
       this.forgetSessions(row);
       const previous = s.one(
         'SELECT text FROM message_versions WHERE message_id=? AND version=?',
@@ -357,7 +332,6 @@ export class MessageBranches {
     s.db.transaction(() => {
       s.run('UPDATE messages SET text=?,version=? WHERE id=?', saved.text, version, id);
       this.recompute(row.conversation_id);
-      this.parkWork(id, row.version, version);
       this.forgetSessions(row);
     })();
     const message = s.message(s.one('SELECT * FROM messages WHERE id=?', id));

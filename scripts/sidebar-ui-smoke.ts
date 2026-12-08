@@ -101,48 +101,24 @@ try {
   await expect(dialog).toHaveCount(0);
   report.checks.push('selection drag and dialog padding stay open; backdrop and Escape close');
   mkdirSync('evidence', { recursive: true });
-  const conversationUrl = page.url();
-  const destinations = sidebar.locator('.workspace-destinations');
-  const goalsLink = destinations.getByRole('button', { name: 'Goals', exact: true });
-  const briefingLink = destinations.getByRole('button', { name: 'Morning briefing', exact: true });
+  // Goals and the morning briefing were removed: the sidebar starts with the team.
+  await expect(sidebar.getByRole('button', { name: 'Goals', exact: true })).toHaveCount(0);
+  await expect(sidebar.getByRole('button', { name: 'Morning briefing', exact: true })).toHaveCount(0);
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 640 });
-    if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
-    await sidebar.locator('nav').evaluate(el => el.scrollTop = 0);
+    if (width === 390) {
+      await page.getByRole('button', { name: 'Open navigation' }).click();
+      await sidebar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    }
     for (const theme of ['light', 'dark']) {
-      await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
-      const firstEmployee = sidebar.locator('.employee-row').first();
-      const name = (await firstEmployee.locator('.employee-name').boundingBox())!;
-      for (const link of [goalsLink, briefingLink]) {
-        await expect(link.locator('.navigation-mark')).toBeVisible();
-        const label = (await link.locator('span').boundingBox())!;
-        expect(Math.abs(label.x - name.x)).toBeLessThan(1);
-        expect(await link.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(false);
-        await link.focus();
-        await expect(link).toBeFocused();
-        if (width === 390) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      }
-      const goalsBox = (await goalsLink.boundingBox())!;
-      const briefingBox = (await briefingLink.boundingBox())!;
-      expect(briefingBox.y - goalsBox.y - goalsBox.height).toBe(4);
-      const heading = (await sidebar.locator('.nav-title').first().boundingBox())!;
-      expect(heading.y - briefingBox.y - briefingBox.height).toBe(16);
-      await briefingLink.blur();
+      await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+      await expect(sidebar.locator('.nav-title').first()).toContainText('Employees');
       await page.mouse.move(600, 600);
-      await page.screenshot({ path: `evidence/sidebar-landmarks-${width}-${theme}.png` });
-      await sidebar.screenshot({ path: `evidence/sidebar-landmarks-detail-${width}-${theme}.png` });
+      await sidebar.screenshot({ path: `evidence/sidebar-${width}-${theme}.png` });
     }
   }
   await page.setViewportSize({ width: 1280, height: 640 });
-  await goalsLink.focus();
-  await page.keyboard.press('Enter');
-  await expect(goalsLink).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { name: 'Goals', exact: true, level: 1 })).toBeVisible();
-  await briefingLink.click();
-  await expect(briefingLink).toHaveAttribute('aria-current', 'page');
-  await page.goto(conversationUrl);
-  await expect(sidebar.locator('.employee-row').first()).toBeVisible();
-  report.checks.push('pixel navigation marks: aligned names, 4px row gap, section spacing, keyboard activation, selected state and 44px mobile targets in both themes');
+  report.checks.push('no Goals or Morning briefing entries; the sidebar opens on the team in both themes and on a phone');
   const orderedRows = sidebar.locator('.reorderable-employee');
   const ids = () =>
     orderedRows.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-employee-id')));

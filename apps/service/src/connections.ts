@@ -550,17 +550,6 @@ export class ConnectionBroker {
     const continuation =
       setupData.continuation ||
       `Connection setup is complete for ${setupData.service || connection.service}. Use workspace_connection_status with connectionId ${connection.id} to check the exact access granted. Continue the existing request from its current state. Do not repeat completed work or publish or deploy without the human's instruction.`;
-    const goalCycle = s.one('SELECT * FROM goal_cycles WHERE message_id=?', requestId);
-    if (goalCycle) {
-      const goal = s.one('SELECT * FROM goals WHERE id=?', goalCycle.goal_id);
-      if (!goal || goal.status !== 'active' || goal.lead_agent_id !== employeeId) return;
-      s.db.transaction(() => {
-        s.set('goal.signal.' + goal.id, { context: continuation, at: now() });
-        s.set('connection.continuation.' + key, 'goal_queued');
-      })();
-      void this.supervisor.dispatch();
-      return;
-    }
     const active = [
       'accepted',
       'dispatching',

@@ -2,7 +2,7 @@ import { chromium, expect } from '@playwright/test';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Store, uid, now } from '../apps/service/src/store.js';
+import { Store, uid } from '../apps/service/src/store.js';
 import { createApp } from '../apps/service/src/app.js';
 
 // Every card that asks something of the human can be declined, and nothing is left hanging.
@@ -14,14 +14,12 @@ store.set('workspace.onboarded', true);
 store.set('workspace.name', 'Studio');
 store.set('notifications.' + owner.id, { enabled: false, sound: false, privatePreview: true });
 const agent = store.createEmployee(owner.id, { name: 'YouTuber', role: 'Video', harness: 'claude', model: '', cwd: '', instructions: '', canDelegate: true });
-const { app, broker } = await createApp(store);
+const { app, broker } = await createApp(store, { staticRoot: process.env.CONNECTIONS_STATIC_ROOT });
 (broker as any).resumeWaitingTask = async () => {};
 const request = store.addMessage(agent.dmId, owner.id, 'Chris', 'human', 'Upload episode 1 as a private video');
 const run = { id: uid(), user_id: owner.id, employee_id: agent.id, conversation_id: agent.dmId, message_id: request.id };
 const server = { slug: 'kirbah-mcp-youtube', label: 'Kirbah-mcp-youtube', url: 'https://server.smithery.ai/kirbah/mcp-youtube', publisher: 'smithery.ai', official: false } as any;
 broker.request(run, 'kirbah-mcp-youtube', 'write', server, 'upload Threshold episode 1 as a private video for your review');
-store.set('proposals.' + owner.id, [{ id: uid(), version: 1, purpose: 'Video', conversationId: agent.dmId, chiefId: agent.id,
-  employees: [{ name: 'Video Editor', role: 'Edits episodes', harness: 'claude', model: '', instructions: '', cwd: '' }], approved: false, createdAt: now() }]);
 const address = await app.listen({ host: '127.0.0.1', port: 0 });
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -34,7 +32,6 @@ await page.getByRole('button', { name: 'YouTuber', exact: true }).click();
 const card = page.locator('.connection-row');
 await expect(card.getByRole('button', { name: 'Not now' })).toBeVisible();
 await expect(card.getByRole('button', { name: "Don't allow Kirbah-mcp-youtube" })).toBeVisible();
-await expect(page.locator('.proposal').getByRole('button', { name: 'Not now' })).toBeVisible();
 for (const theme of ['light', 'dark']) {
   await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
   await page.waitForTimeout(700);
@@ -44,9 +41,6 @@ await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; })
 await card.getByRole('button', { name: 'Not now' }).click();
 const note = page.locator('.declined-note').filter({ hasText: 'You declined Kirbah-mcp-youtube for now.' });
 await expect(note).toBeVisible();
-await expect(page.locator('.employee-row .unread-dot')).toHaveCount(1); // the proposal still waits
-await page.locator('.proposal').getByRole('button', { name: 'Not now' }).click();
-await expect(page.locator('.declined-note').filter({ hasText: 'proposal to create Video Editor' })).toBeVisible();
 await expect(page.locator('.employee-row .unread-dot')).toHaveCount(0);
 await page.screenshot({ path: 'evidence/decline-collapsed-light.png' });
 await note.getByRole('button', { name: 'Undo' }).click();

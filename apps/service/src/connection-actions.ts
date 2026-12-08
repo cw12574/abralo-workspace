@@ -87,21 +87,6 @@ export class ConnectionActions {
       fingerprint,
     );
     if (existing) return this.receipt(existing);
-    // A recovered goal uses new messages. Confirmed and uncertain effects remain
-    // the same action across all its sessions; a fresh session is not a retry key.
-    const cycle = s.one('SELECT goal_id FROM goal_cycles WHERE message_id=?', run.message_id);
-    if (cycle) {
-      const prior = s.one(
-        `SELECT a.* FROM connection_actions a JOIN goal_cycles c ON c.message_id=a.request_id
-        WHERE c.goal_id=? AND a.owner_id=? AND a.employee_id=? AND a.fingerprint=?
-        AND a.state IN ('succeeded','awaiting_approval','running','unknown') ORDER BY a.created_at DESC LIMIT 1`,
-        cycle.goal_id,
-        run.user_id,
-        run.employee_id,
-        fingerprint,
-      );
-      if (prior) return this.receipt(prior);
-    }
     // Also coalesce unresolved writes when the human or a setup continuation starts a new run.
     const pending = s.one(
       "SELECT * FROM connection_actions WHERE owner_id=? AND employee_id=? AND conversation_id=? AND fingerprint=? AND state IN ('awaiting_approval','running','unknown')",
@@ -146,15 +131,6 @@ export class ConnectionActions {
       row = this.get(id, ownerId);
     if (row.state !== 'awaiting_approval') return this.receipt(row);
     if (allow) {
-      const goal = s.one(
-        'SELECT g.status,c.cancelled FROM goal_cycles c JOIN goals g ON g.id=c.goal_id WHERE c.message_id=?',
-        row.request_id,
-      );
-      if (goal && (goal.status !== 'active' || goal.cancelled))
-        throw new ApiError(
-          409,
-          'This goal was stopped. Resume it and review the prepared action before approving.',
-        );
       if (!s.canUseEmployee(ownerId, row.employee_id))
         throw new ApiError(403, 'Employee access was removed.');
       s.authorizeEmployee(row.employee_id, row.conversation_id);

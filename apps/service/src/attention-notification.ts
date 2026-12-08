@@ -88,21 +88,7 @@ export function attentionNotification(
   let runId: string | undefined = p.runId;
   let body = 'Needs your approval.';
   if (event.type === 'decision.created') body = decisionText(p);
-  else if (event.type === 'proposal.created') {
-    employeeId = p.chiefId;
-    const names = (Array.isArray(p.employees) ? p.employees : [])
-      .map((e: any) => text(e?.name, 40))
-      .filter(Boolean);
-    if (names.length) {
-      const listed =
-        names.length > 3
-          ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
-          : names.length > 1
-            ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
-            : names[0];
-      body = `Wants to add ${listed} to your team. Needs your approval.`;
-    }
-  } else if (event.type === 'connection.requested') {
+  else if (event.type === 'connection.requested') {
     const row = s.one('SELECT * FROM connections WHERE id=? AND owner_id=?', p.id, event.userId);
     const data = parse(row?.data);
     employeeId = data.employeeId;

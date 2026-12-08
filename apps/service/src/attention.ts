@@ -17,9 +17,6 @@ function unseen(store: Store, userId: string) {
        AND (msg.kind<>'agent' OR NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id=msg.id))
        AND (r.id IS NULL OR (
          NOT EXISTS (SELECT 1 FROM settings WHERE key='run.stopSource.' || r.id)
-         -- Automatic goal sessions stay quiet; goals report completion and questions separately.
-         AND NOT EXISTS (SELECT 1 FROM goal_cycles g JOIN messages request ON request.id=g.message_id
-           WHERE g.message_id=r.message_id AND request.kind='system')
          AND (r.state IN ('completed','failed')
            -- A limited run becomes interrupted when it resumes or is superseded.
            OR (r.state='interrupted' AND NOT EXISTS (SELECT 1 FROM settings WHERE key='run.limit.' || r.id))
@@ -30,8 +27,7 @@ function unseen(store: Store, userId: string) {
   );
 }
 
-/** Conversations holding something only the human can resolve. Reading does not clear these.
- * A goal's question is an ordinary message instead: reading clears it and the goal asks again later. */
+/** Conversations holding something only the human can resolve. Reading does not clear these. */
 function waiting(
   store: Store,
   userId: string,
@@ -55,21 +51,6 @@ function waiting(
     userId,
   ))
     if (!isDismissed(action)) ids.push(action.conversation_id);
-  // A proposal has no decline button: answering it in the conversation deals with it.
-  for (const p of store.setting('proposals.' + userId, []))
-    if (
-      p.createdAt &&
-      !p.approved &&
-      !p.superseded &&
-      !p.declined &&
-      !store.one(
-        "SELECT 1 FROM messages WHERE conversation_id=? AND author_id=? AND kind='human' AND created_at>?",
-        p.conversationId,
-        userId,
-        p.createdAt,
-      )
-    )
-      ids.push(p.conversationId);
   return ids.filter(Boolean);
 }
 

@@ -9,6 +9,8 @@ export async function checkAgentLifecycle(page: Page, store: Store) {
       { width: 390, height: 640 },
     ]) {
       await page.setViewportSize(viewport);
+      // On a phone the dialog rises as a sheet; measure once it has settled.
+      await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
       for (const theme of ['dark', 'light']) {
         await page.mouse.move(5, 5);
         await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
@@ -42,7 +44,7 @@ export async function checkAgentLifecycle(page: Page, store: Store) {
 
   await page.getByRole('button', { name: 'Add employee', exact: true }).click();
   const delegation = dialog.getByRole('checkbox', {
-    name: 'Delegate work and create employees',
+    name: 'Delegate work to other employees',
     exact: true,
   });
   await expect(delegation).not.toBeChecked();

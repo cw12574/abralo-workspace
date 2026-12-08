@@ -12,7 +12,7 @@ if (release.platform !== process.platform || release.arch !== process.arch)
 for (const name of ['dist/web/index.html', 'dist/service/apps/service/src/main.js', 'README.md',
   'dist/web/notification.png', 'dist/web/notification.ico',
   'docs/preview/START-HERE.md', 'docs/preview/ACCESS-AND-PRIVACY.md', 'docs/preview/RECOVERY.md', 'docs/preview/FEEDBACK.md',
-  'docs/preview/GOALS-TRIAL.md', 'dist/service/apps/service/src/goals.js', 'dist/service/apps/service/src/work.js'])
+  'dist/service/apps/service/src/supervisor.js'])
   if (!existsSync(join(root, name))) throw new Error('Missing package file: ' + name);
 const forbidden = /^(?:\.env(?:\..*)?|workspace\.db(?:-.*)?|bootstrap\.key|vault-key(?:\.dpapi)?|secret-.*|service(?:\.previous)?\.log|auth\.json|credentials\.json)$/i;
 const suspicious = /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\b|\bgh[pousr]_[A-Za-z0-9]{30,}\b/;

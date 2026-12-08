@@ -34,7 +34,7 @@ const reply = store.addMessage(
 // Ensure navigation finds a reply outside the latest page.
 for (let n = 0; n < 90; n++)
   store.addMessage(team, u.id, u.name, 'human', `Follow-up ${n}`, root.id);
-const { app } = await createApp(store);
+const { app } = await createApp(store, { staticRoot: process.env.CONNECTIONS_STATIC_ROOT });
 await app.listen({ host: '127.0.0.1', port: 0 });
 const origin = `http://127.0.0.1:${(app.server.address() as any).port}`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });

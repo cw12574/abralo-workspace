@@ -33,7 +33,7 @@ const latest = store.addMessage(
   'agent',
   'The latest message should stay steady while you type.',
 );
-const { app, supervisor } = await createApp(store);
+const { app, supervisor } = await createApp(store, { staticRoot: process.env.CONNECTIONS_STATIC_ROOT });
 supervisor.dispatch = async () => {};
 const origin = await app.listen({ host: '127.0.0.1', port: 0 });
 const browser = await chromium.launch({ channel: 'chrome', headless: true });

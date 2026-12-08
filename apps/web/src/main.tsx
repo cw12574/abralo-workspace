@@ -23,6 +23,7 @@ import {
   ChevronDown,
   MessageSquare,
   Plug,
+  Smartphone,
   Users,
   Menu,
   Check,
@@ -45,8 +46,6 @@ import {
   Trash2,
   Pencil,
   FolderOpen,
-  Target,
-  Mic,
 } from 'lucide-react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -57,7 +56,7 @@ import '@fontsource/ibm-plex-sans/500.css';
 import '@fontsource/ibm-plex-sans/600.css';
 import '@fontsource/ibm-plex-mono/400.css';
 import './style.css';
-import { WorkspaceMark, NavigationMark, AgentNavigationRow } from './employee-navigation';
+import { WorkspaceMark, AgentNavigationRow } from './employee-navigation';
 import { EmployeeList } from './employee-list';
 import { EmployeeMenu, type EmployeeMenuTarget } from './employee-menu';
 import { SidePanel } from './side-panel';
@@ -66,6 +65,9 @@ import { PreviewContext, usePreview, type PreviewItem } from './preview-model';
 import './preview.css';
 const PreviewViewer = lazy(() => import('./preview-viewer'));
 import { api } from './api';
+import { ensureBrowserNotificationSubscription } from './browser-push';
+import { PhoneAlertsPrompt, PhoneSettings, installPhoneViewport, installTouchReveal, onPhone } from './phone-settings';
+import { DictateButton } from './dictation';
 import { FriendJoin, FriendRequests, FriendsInvite, takeJoinCode } from './friends';
 import { AgentBrowser } from './agent-browser';
 import { ActivityStep } from './activity-step';
@@ -83,7 +85,6 @@ import {
   type ConversationView,
 } from './conversation-cache';
 import { useConversationViewport } from './conversation-viewport';
-import { GoalsView, ConversationGoals } from './goals-view';
 import {
   List,
   Menu as RowMenu,
@@ -98,45 +99,15 @@ import {
   namesList,
   type Tone,
 } from './surface';
-import { BriefingsView } from './chief-briefing-view';
-import { VoiceSettings } from './voice-settings';
-import { BriefingHistory } from './briefing-history';
-import { WorkCards, useConversationWork } from './work-cards';
 import { RoutinesView } from './routines-view';
 import { agentTemplates, type AgentTemplate } from './agent-templates';
 import type { Employee, Message, ProviderInfo } from '../../../packages/contracts/src/index';
 import { activityLabel, isQuietStep } from '../../../packages/contracts/src/activity-label';
+import './phone-layout.css';
+installTouchReveal();
+installPhoneViewport();
 const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_ITEMS: any[] = [];
-async function ensureBrowserNotificationSubscription(publicKey: string) {
-  const registration = await navigator.serviceWorker.register('/sw.js');
-  await navigator.serviceWorker.ready;
-  const padding = '='.repeat((4 - (publicKey.length % 4)) % 4);
-  const expectedKey = Uint8Array.from(
-    atob((publicKey + padding).replace(/-/g, '+').replace(/_/g, '/')),
-    (character) => character.charCodeAt(0),
-  );
-  let subscription = await registration.pushManager.getSubscription();
-  if (subscription) {
-    const currentKey = subscription.options.applicationServerKey;
-    const bytes = currentKey ? new Uint8Array(currentKey as ArrayBuffer) : null;
-    const sameKey =
-      bytes?.length === expectedKey.length &&
-      bytes.every((byte, index) => byte === expectedKey[index]);
-    if (!sameKey) {
-      await api('/notifications/subscribe', { endpoint: subscription.endpoint }, 'DELETE');
-      if (!(await subscription.unsubscribe()))
-        throw new Error('Could not replace the browser notification subscription.');
-      subscription = null;
-    }
-  }
-  subscription ??= await registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: expectedKey,
-  });
-  await api('/notifications/subscribe', subscription.toJSON());
-  window.dispatchEvent(new Event('workspace-notification-channel'));
-}
 const names: Record<string, string> = {
   codex: 'Codex',
   claude: 'Claude Code',
@@ -151,7 +122,6 @@ function activityTitle(value: string) {
   const titles: Record<string, string> = {
     workspace_read: 'Read conversation',
     workspace_team: 'Check team',
-    workspace_propose_team: 'Propose employees',
     workspace_delegate: 'Brief employee',
     workspace_find_memory: 'Search memory',
     workspace_remember: 'Save memory',
@@ -443,9 +413,11 @@ function App() {
   const toastTimer = useRef<number | null>(null);
   const searchAnchor = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
-  const [briefingId, setBriefingId] = useState<string>();
   const [jump, setJump] = useState<Message | null>(null);
   const [conversationVisit, setConversationVisit] = useState(0);
+  // Clicking the conversation you are already in takes you to its latest messages,
+  // instead of back to where you were reading.
+  const [openAtLatest, setOpenAtLatest] = useState(false);
   useEffect(() => {
     localStorage.setItem('thread-width', String(threadWidth));
   }, [threadWidth]);
@@ -474,7 +446,7 @@ function App() {
         '',
     ),
     [view, setView] = useState(
-      ['connections', 'usage', 'goals', 'briefings'].includes(localStorage.getItem('active-view') || '')
+      ['connections', 'usage'].includes(localStorage.getItem('active-view') || '')
         ? localStorage.getItem('active-view')!
         : 'chat',
     ),
@@ -483,7 +455,12 @@ function App() {
     [joinCode, setJoinCode] = useState<string | null>(() => takeJoinCode()),
     [confirmAction, setConfirmAction] = useState<any>(null),
     [mobile, setMobile] = useState(false),
-    [theme, setTheme] = useState(localStorage.getItem('theme') || 'light'),
+    [theme, setTheme] = useState(
+      () =>
+        localStorage.getItem('theme') ||
+        // A phone starts in the light or dark it already uses.
+        (onPhone() && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+    ),
     [revision, setRevision] = useState(0),
     [toast, setToast] = useState<any>(null),
     [providers, setProviders] = useState<ProviderInfo[]>([]),
@@ -585,6 +562,10 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('theme', theme);
+    // The phone's status bar and Safari's toolbar take the page's colour.
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', theme === 'dark' ? '#1c1e22' : '#fcfbf8');
   }, [theme]);
   useEffect(() => {
     if (!workspace) {
@@ -600,10 +581,6 @@ function App() {
         ? 'Connections'
         : view === 'usage'
           ? 'Usage'
-        : view === 'briefings'
-          ? 'Morning briefing'
-        : view === 'goals'
-          ? 'Goals'
           : employee?.name || conversation?.name || 'Workspace';
     const unread = workspace.conversations.reduce(
       (total: number, conversation: { unread: number }) => total + conversation.unread,
@@ -714,8 +691,6 @@ function App() {
           'connection.ready',
           'connection.action',
           'connection.action.dismissed',
-          'proposal.created',
-          'goal.changed',
         ].includes(event.type)
       )
         void refresh().catch(() => {});
@@ -743,13 +718,10 @@ function App() {
       }
       if (
         [
-          'proposal.created',
           'connection.requested',
           'connection.ready',
           'connection.action',
           'connection.action.dismissed',
-          'goal.changed',
-          'work.changed',
           'decision.created',
           'decision.resolved',
         ].includes(event.type)
@@ -839,6 +811,7 @@ function App() {
     setPanelExpanded(false);
     setResumeThread(false);
     setConversationVisit((visit) => visit + 1);
+    setOpenAtLatest(id === selected && view === 'chat' && typeof threadId !== 'string');
     setJump(null);
     setSelected(id);
     setView('chat');
@@ -1052,26 +1025,6 @@ function App() {
           <ChevronDown size={15} />
         </button>
         <nav>
-          <div className="workspace-destinations">
-            <button
-              aria-current={view === 'goals' ? 'page' : undefined}
-              className={`nav-row goals-nav${view === 'goals' ? ' selected' : ''}`}
-              onClick={() => {
-                setView('goals');
-                setMobile(false);
-              }}
-            >
-              <NavigationMark kind="goals" />
-              <span>Goals</span>
-            </button>
-            {workspace.user.role === 'owner' && (
-              <button className={`nav-row${view === 'briefings' ? ' selected' : ''}`}
-                aria-current={view === 'briefings' ? 'page' : undefined}
-                onClick={() => { setBriefingId(undefined); setView('briefings'); setMobile(false); }}>
-                <NavigationMark kind="briefing" /><span>Morning briefing</span>
-              </button>
-            )}
-          </div>
           <div className="nav-title">
             <span>Employees</span>
             <button className="icon" aria-label="Add employee" onClick={() => setModal('employee')}>
@@ -1180,6 +1133,19 @@ function App() {
         </nav>
         {workspace.user.role === 'owner' && <ModelNotice onOpen={() => { setModal('model-settings'); setMobile(false); }} />}
         <footer>
+          {workspace.user.role === 'owner' && (
+            <button
+              className="icon"
+              aria-label="Your phone"
+              title="Your phone"
+              onClick={() => {
+                setModal('phone-settings');
+                setMobile(false);
+              }}
+            >
+              <Smartphone size={17} />
+            </button>
+          )}
           <button
             className={`icon${view === 'connections' ? ' selected' : ''}`}
             aria-label="Connections"
@@ -1260,6 +1226,7 @@ function App() {
         <button className="scrim" aria-label="Close navigation" onClick={() => setMobile(false)} />
       )}
       <main className="main">
+        <PhoneAlertsPrompt />
         {desktopControl.active && (
           <div className="desktop-control-banner" role="status">
             <span>
@@ -1281,8 +1248,7 @@ function App() {
             </button>
           </div>
         )}
-        {view === 'briefings' && <button className="icon chief-mobile-navigation" aria-label="Open workspace navigation" onClick={() => setMobile(true)}><Menu size={18} /></button>}
-        {view !== 'briefings' && <header className="conversation-header">
+        <header className="conversation-header">
           <button
             className="icon mobile-menu"
             aria-label="Open navigation"
@@ -1304,16 +1270,6 @@ function App() {
               <div>
                 <h1>Usage</h1>
                 <p>How much room your team has.</p>
-              </div>
-            </>
-          ) : view === 'briefings' ? (
-            <><Mic size={20} /><div><h1>Morning briefing</h1><p>A conversation with your Chief of Staff.</p></div></>
-          ) : view === 'goals' ? (
-            <>
-              <Target size={20} />
-              <div>
-                <h1>Goals</h1>
-                <p>What you want to achieve.</p>
               </div>
             </>
           ) : conversation ? (
@@ -1403,7 +1359,7 @@ function App() {
               </section>
             )}
           </div>
-        </header>}
+        </header>
         {error && (
           <div className="error-bar" role="alert" title={readableError(error) === error ? undefined : error}>
             {readableError(error)}
@@ -1420,25 +1376,13 @@ function App() {
             avatar={(id: string, name: string) => <Avatar id={id} name={name} size={24} />}
             onOpenConnections={() => setView('connections')}
           />
-        ) : view === 'briefings' ? (
-          <BriefingsView conversationId={selected || undefined} initialBriefingId={briefingId} onOpenVoiceSettings={() => setModal('voice-settings')} onOpenHistory={() => setModal('briefing-history')} />
-        ) : view === 'goals' ? (
-          <GoalsView
-            conversationId={selected}
-            conversations={workspace.conversations}
-            employees={workspace.employees}
-            revision={revision}
-            onOpenConversation={choose}
-            avatar={(id, name) => <Avatar id={id} name={name} size={20} />}
-            fail={setError}
-          />
         ) : conversation ? (
           <PreviewContext.Provider value={openPreview}>
             <div className="conversation-columns">
               <Chat
                 key={`${selected}:${conversationVisit}`}
                 focusMessage={!jump?.threadId ? jump : null}
-                restoreViewport={!jump}
+                restoreViewport={!jump && !openAtLatest}
                 id={selected}
                 employee={employee}
                 employees={workspace.employees}
@@ -1452,7 +1396,6 @@ function App() {
                 fail={setError}
                 onRead={refresh}
                 unread={conversation.unread}
-                onOpenGoals={() => setView('goals')}
                 revision={revision}
                 readOnly={!!conversation.agentDeactivated}
               />
@@ -1620,12 +1563,11 @@ function App() {
           }
         />
       )}
-      {modal === 'briefing-history' && <Modal title="Past briefings" onClose={() => setModal('')}><BriefingHistory onOpen={(id) => { setBriefingId(id); setView('briefings'); setModal(''); }} /></Modal>}
-      {['settings', 'voice-settings', 'model-settings'].includes(modal) && (
+      {['settings', 'model-settings', 'phone-settings'].includes(modal) && (
         <SettingsPanel
           workspace={workspace}
           onAddAgent={() => setModal('employee')}
-          initialTab={modal === 'voice-settings' ? 'voice' : modal === 'model-settings' ? 'accounts' : 'general'}
+          initialTab={modal === 'model-settings' ? 'accounts' : modal === 'phone-settings' ? 'phone' : 'general'}
           onClose={() => setModal('')}
           refresh={refresh}
           onMemorySource={async (sourceId: string) => {
@@ -1717,6 +1659,7 @@ function Login({ onDone, error }: { onDone: () => Promise<any>; error: string })
   );
 }
 const ONBOARDING_DRAFT = 'abralo.onboarding.draft';
+/** Setup: your name, your first employee, then the agent account it runs on. */
 function Onboarding({
   providers,
   refreshProviders,
@@ -1736,27 +1679,57 @@ function Onboarding({
     }
   });
   const [step, setStep] = useState<number>(draft.step ?? 0),
-    [name] = useState('Chief of Staff'),
+    [templateId, setTemplateId] = useState<string>(draft.templateId ?? ''),
+    [name, setName] = useState<string>(draft.name ?? ''),
+    [role, setRole] = useState<string>(draft.role ?? ''),
     [harness, setHarness] = useState<string>(draft.harness ?? 'codex'),
     [model, setModel] = useState<string>(draft.model ?? ''),
-    [objectives, setObjectives] = useState<string[]>(draft.objectives ?? ['']),
-    [objectiveError, setObjectiveError] = useState(''),
     [userName, setUserName] = useState<string>(
       draft.userName ?? (initialUserName && initialUserName !== 'You' ? initialUserName : ''),
     ),
-    [busy, setBusy] = useState(false),
-    [login, setLogin] = useState<any>(null);
+    [busy, setBusy] = useState(false);
   useEffect(() => {
     try {
       sessionStorage.setItem(
         ONBOARDING_DRAFT,
-        JSON.stringify({ step, harness, model, objectives, userName }),
+        JSON.stringify({ step, templateId, name, role, harness, model, userName }),
       );
     } catch {
       /* storage unavailable: setup still works, it just won't survive a reload */
     }
-  }, [step, harness, model, objectives, userName]);
+  }, [step, templateId, name, role, harness, model, userName]);
   const provider = providers.find((p: ProviderInfo) => p.harness === harness);
+  const template = agentTemplates.find((t) => t.id === templateId);
+  const employeeName = name.trim() || 'your employee';
+  async function start() {
+    setBusy(true);
+    try {
+      const employee = await api('/onboarding', {
+        userName,
+        employee: {
+          name: name.trim(),
+          role: role.trim(),
+          // A template's instructions apply only while its role is unchanged.
+          instructions: template && role.trim() === template.role ? template.instructions : '',
+          harness,
+          model,
+        },
+      });
+      // A ready-made employee's suggested request waits in the composer; nothing is sent.
+      if (template)
+        await api(
+          `/conversations/${employee.dmId}/draft`,
+          { text: template.starter, attachments: [] },
+          'PUT',
+        ).catch(() => {});
+      sessionStorage.removeItem(ONBOARDING_DRAFT);
+      await onDone(employee.dmId);
+    } catch (e: any) {
+      fail(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <main className={`onboarding step-${step}`}>
       <header>
@@ -1770,21 +1743,21 @@ function Onboarding({
           <div className="onboarding-signature" aria-hidden="true">
             <WorkspaceMark size={40} name="Welcome" />
             <span />
-            <Avatar id={name} name={name} size={40} />
+            <Avatar id={name.trim() || 'Welcome'} name={name.trim() || 'Welcome'} size={40} />
           </div>
           <h1>
             {step === 0
               ? 'What should I call you?'
               : step === 1
-                ? `Connect ${name}.`
-                : 'What would you like to achieve?'}
+                ? 'Create your first employee.'
+                : `Connect ${employeeName}.`}
           </h1>
           <p>
             {step === 0
-              ? 'Your Chief of Staff is your first employee. Share what matters, and build the right workforce as you go.'
+              ? 'Abralo is a team of AI employees that work for you on this computer.'
               : step === 1
-                ? 'Use your existing agent account. Your provider’s usage limits apply.'
-                : 'Give your team a few outcomes to work towards. Clear targets help the Chief of Staff spot useful next steps.'}
+                ? 'Pick a ready-made employee or describe your own. You can add more later.'
+                : 'Use your existing agent account. Your provider’s usage limits apply.'}
           </p>
           {error && <p className="error">{error}</p>}
           {step === 0 ? (
@@ -1812,9 +1785,64 @@ function Onboarding({
               <button className="primary">
                 Continue <ArrowUp size={16} className="right-arrow" />
               </button>
-              <p className="aside-note">Your team will use this name when they talk to you.</p>
+              <p className="aside-note">Your employees will use this name when they talk to you.</p>
             </form>
           ) : step === 1 ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!name.trim()) return;
+                setName(name.trim());
+                setStep(2);
+              }}
+            >
+              <fieldset className="template-grid" aria-label="Ready-made employees">
+                {agentTemplates.map((t) => (
+                  <button
+                    type="button"
+                    key={t.id}
+                    aria-pressed={templateId === t.id}
+                    onClick={() => {
+                      const picked = templateId === t.id ? null : t;
+                      setTemplateId(picked?.id ?? '');
+                      setName(picked?.name ?? '');
+                      setRole(picked?.role ?? '');
+                    }}
+                  >
+                    <strong>{t.name}</strong>
+                    <small>{t.summary}</small>
+                  </button>
+                ))}
+              </fieldset>
+              <label>
+                Name
+                <input
+                  autoFocus
+                  placeholder="Ada"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                  pattern=".*\S.*"
+                  maxLength={80}
+                />
+              </label>
+              <label>
+                What should they help with?
+                <input
+                  placeholder="e.g. Research, writing, keeping on top of email"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                  maxLength={4000}
+                />
+              </label>
+              <div className="form-actions">
+                <button type="button" className="quiet-button" onClick={() => setStep(0)}>
+                  Back
+                </button>
+                <button className="primary">Continue</button>
+              </div>
+            </form>
+          ) : (
             <>
               <div className="provider-options">
                 {['codex', 'claude', 'opencode'].map((p) => (
@@ -1825,7 +1853,6 @@ function Onboarding({
                       setHarness(p);
                       void refreshProviders(p);
                       setModel('');
-                      setLogin(null);
                     }}
                   >
                     <span className="provider-monogram">
@@ -1846,7 +1873,7 @@ function Onboarding({
                 {provider?.detail || 'Checking this host…'}
               </p>
               {(!provider?.authenticated || harness === 'opencode') && (
-                // Share onboarding's provider status, so finishing sign-in unlocks Continue.
+                // Share onboarding's provider status, so finishing sign-in unlocks Start.
                 <ProviderLogin
                   key={harness}
                   harness={harness}
@@ -1884,124 +1911,23 @@ function Onboarding({
               {checked && (
                 <p role="status" className="check-result">
                   {provider?.authenticated
-                    ? 'Connected. You’re ready to continue.'
+                    ? 'Connected. You’re ready to start.'
                     : 'Not connected yet. Complete sign-in, then check again.'}
                 </p>
               )}
               <div className="form-actions">
-                <button className="quiet-button" onClick={() => setStep(0)}>
+                <button className="quiet-button" onClick={() => setStep(1)}>
                   Back
                 </button>
                 <button
                   className="primary"
-                  disabled={!provider?.authenticated}
-                  onClick={() => setStep(2)}
+                  disabled={!provider?.authenticated || busy}
+                  onClick={start}
                 >
-                  Continue
+                  {busy ? 'Starting…' : `Start with ${employeeName}`}
                 </button>
               </div>
             </>
-          ) : (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const goals = objectives.map((objective) => objective.trim()).filter(Boolean);
-                if (!goals.length) {
-                  setObjectiveError('Add at least one objective to get started.');
-                  return;
-                }
-                setObjectiveError('');
-                setBusy(true);
-                try {
-                  const employee = await api('/onboarding', {
-                    objectives: goals,
-                    userName,
-                    employee: {
-                      name,
-                      harness,
-                      model,
-                      role: 'Organizes the team and keeps work moving',
-                    },
-                  });
-                  sessionStorage.removeItem(ONBOARDING_DRAFT);
-                  await onDone(employee.dmId);
-                } catch (e: any) {
-                  fail(e.message);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <fieldset className="objective-entry">
-                <legend>Objectives</legend>
-                <p className="objective-hint">
-                  Add as many outcomes as you like. Clear targets help the team recognize progress.
-                </p>
-                <div className="objective-list">
-                  {objectives.map((objective, index) => (
-                    <div className="objective-row" key={index}>
-                      <span className="objective-index" aria-hidden="true">
-                        {String(index + 1).padStart(2, '0')}
-                      </span>
-                      <textarea
-                        autoFocus={index === 0}
-                        rows={2}
-                        aria-label={`Objective ${index + 1}`}
-                        placeholder={
-                          index === 0
-                            ? 'e.g. Ship a public beta by June; reach 1,000 weekly users; cut setup time from 20 minutes to 5.'
-                            : 'Another outcome, target or milestone…'
-                        }
-                        value={objective}
-                        onChange={(event) =>
-                          setObjectives((current) =>
-                            current.map((item, itemIndex) =>
-                              itemIndex === index ? event.target.value : item,
-                            ),
-                          )
-                        }
-                      />
-                      {objectives.length > 1 && (
-                        <button
-                          type="button"
-                          className="icon objective-remove"
-                          aria-label={`Remove objective ${index + 1}`}
-                          title="Remove objective"
-                          onClick={() =>
-                            setObjectives((current) => current.filter((_, i) => i !== index))
-                          }
-                        >
-                          <X size={14} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="quiet-button objective-add"
-                  onClick={() => {
-                    setObjectives((current) => [...current, '']);
-                    setObjectiveError('');
-                  }}
-                >
-                  <Plus size={15} /> Add another objective
-                </button>
-                {objectiveError && (
-                  <p className="objective-error" role="alert">
-                    {objectiveError}
-                  </p>
-                )}
-              </fieldset>
-              <div className="form-actions">
-                <button type="button" className="quiet-button" onClick={() => setStep(1)}>
-                  Back
-                </button>
-                <button className="primary" disabled={busy}>
-                  {busy ? 'Starting…' : 'Start the conversation'}
-                </button>
-              </div>
-            </form>
           )}
         </div>
         <div className="onboarding-art" aria-hidden="true">
@@ -2043,7 +1969,6 @@ function Chat({
   fail,
   onRead,
   unread = 0,
-  onOpenGoals,
   revision,
   focusMessage,
   restoreViewport = false,
@@ -2098,7 +2023,6 @@ function Chat({
   const historyError = history.error;
   const [showLoading, setShowLoading] = useState(false);
   const [modelOptionIndex, setModelOptionIndex] = useState(0);
-  const [proposals, setProposals] = useState<any[]>([]);
   const [connections, setConnections] = useState<any[]>([]);
   const [connectionActions, setConnectionActions] = useState<any[]>([]);
   // Dismissed cards fold to a one-line note where they were; each can be reopened in place.
@@ -2222,7 +2146,6 @@ function Chat({
     };
   }, [modelMenuOpen]);
   useEffect(() => {
-    refreshProposals();
     api('/connections')
       .then((c) =>
         setConnections(
@@ -2239,16 +2162,8 @@ function Chat({
   const latestSegment = new Map<string, string>();
   for (const m of messages) if (m.runId) latestSegment.set(m.runId, m.id);
   const confirmedKeys = new Set(messages.map((m) => m.clientKey));
-  function refreshProposals() {
-    api('/proposals')
-      .then((p) =>
-        setProposals(p.filter((p: any) => p.conversationId === id && !p.approved && !p.superseded)),
-      )
-      .catch(() => {});
-  }
   const pending = outgoing.filter((item) => !confirmedKeys.has(item.message.clientKey));
   const visibleMessages = [...messages, ...pending.map((item) => item.message)];
-  const workItems = useConversationWork(id, messages.map((m) => m.id), revision, fail);
   const { inlineActions, pinnedActions } = useMemo(
     () => placeConnectionActions(connectionActions, messages),
     [connectionActions, messages],
@@ -2325,6 +2240,8 @@ function Chat({
     if (width && Math.abs(width - textWidth.current) > 8) {
       textWidth.current = width;
       virtual.measure();
+      // measure() forgets every height; messages already drawn won't resize to report again.
+      for (const node of element.querySelectorAll<HTMLElement>('[data-index]')) virtual.measureElement(node);
     }
   });
   useConversationViewport(
@@ -2557,14 +2474,6 @@ function Chat({
   }
   return (
     <section className="chat">
-      {!threadId && (
-        <ConversationGoals
-          conversationId={id}
-          revision={revision}
-          onOpen={onOpenGoals}
-          fail={fail}
-        />
-      )}
       <div className="message-scroll" ref={scroll} onScroll={handleConversationScroll}>
         {readOnly && (
           <div className="conversation-inactive-notice">
@@ -2631,7 +2540,18 @@ function Chat({
             </p>
           </div>
         )}
-        <div style={{ height: virtual.getTotalSize(), position: 'relative', width: '100%' }}>
+        {/* Only messages near the screen are drawn. They keep their real height in normal
+            flow; blank space stands in for the rest above and below. Nothing is positioned,
+            so a stale height can shift scrolling but never draw text over text or over the
+            cards that follow. */}
+        <div
+          style={{
+            width: '100%',
+            paddingTop: virtual.getVirtualItems()[0]?.start ?? 0,
+            paddingBottom: Math.max(0, virtual.getTotalSize() - (virtual.getVirtualItems().at(-1)?.end ?? 0)),
+          }}
+        >
+          <div>
           {virtual.getVirtualItems().map((item) => {
             const m = visibleMessages[item.index],
               // A reply that continued below a human message is finished; only the
@@ -2646,13 +2566,8 @@ function Chat({
                 data-message-id={m.id}
                 className={focusMessage?.id === m.id ? 'message-highlight' : undefined}
                 ref={virtual.measureElement}
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  width: '100%',
-                  transform: `translateY(${item.start}px)`,
-                }}
+                // Keep child margins inside the measured height.
+                style={{ display: 'flow-root' }}
               >
                 <MemoMessageView
                   message={m}
@@ -2678,7 +2593,6 @@ function Chat({
                   people={messagePeople}
                   onOpenConversation={onOpenConversation}
                 />
-                <WorkCards items={workItems.filter((work) => work.requestMessageId === m.id)} />
                 {inlineActions.has(m.id) && (
                   <div className="conversation-actions inline-actions">
                     {renderPlacedActions(inlineActions.get(m.id)!, m.id)}
@@ -2687,6 +2601,7 @@ function Chat({
               </div>
             );
           })}
+          </div>
         </div>
         <div className="conversation-actions">
           {employee && !!providerFailure && (
@@ -2697,62 +2612,6 @@ function Chat({
               fail={fail}
               onResume={resumeAfterProvider}
             />
-          )}
-          {proposals.map((p) =>
-            p.declined ? (
-              <DeclinedNote
-                key={p.id}
-                text={`You declined the proposal to create ${p.employees.map((e: any) => e.name).join(', ')}.`}
-                onUndo={() => api(`/proposals/${p.id}/decline`, { undo: true }).then(refreshProposals)}
-                fail={fail}
-              />
-            ) : (
-            <div className="proposal inline-card" key={p.id}>
-              <div className="proposal-heading">
-                <div>
-                  <div className="eyebrow">{p.employees.length === 1 ? 'PROPOSED EMPLOYEE' : 'PROPOSED EMPLOYEES'}</div>
-                  <p>Suggested for the work you described.</p>
-                </div>
-                <span className="proposal-count">
-                  {p.employees.length} {p.employees.length === 1 ? 'employee' : 'employees'}
-                </span>
-              </div>
-              {p.employees.map((e: any, i: number) => (
-                <div className="proposed-person" key={i}>
-                  <Avatar id={e.name} name={e.name} />
-                  <span>
-                    <strong>{e.name}</strong>
-                    <small>{e.role}</small>
-                  </span>
-                </div>
-              ))}
-              <div className="proposal-actions">
-              <button
-                className="primary"
-                onClick={async () => {
-                  try {
-                    await api(`/proposals/${p.id}/approve`, { version: p.version });
-                    setProposals((ps) => ps.filter((x) => x.id !== p.id));
-                  } catch (e: any) {
-                    fail(e.message);
-                  }
-                }}
-              >
-                {p.employees.length === 1 ? 'Create this employee' : 'Create these employees'}
-              </button>
-                <button
-                  type="button"
-                  className="quiet-button"
-                  onClick={() =>
-                    api(`/proposals/${p.id}/decline`, {}).then(refreshProposals).catch((e) => fail(e.message))
-                  }
-                >
-                  Not now
-                </button>
-              </div>
-              <small>Want to make changes? Reply in this conversation.</small>
-            </div>
-            ),
           )}
           <AgentBrowser conversationId={id} />
           <FriendRequests conversationId={id} fail={fail} />
@@ -3021,6 +2880,7 @@ function Chat({
                 >
                   <Plus size={19} />
                 </button>
+                <DictateButton value={draft} onChange={setDraft} disabled={readOnly} />
                 <div className="composer-model-picker" ref={modelMenu}>
                   <button
                     type="button"
@@ -3435,7 +3295,8 @@ function MessageView({
   onOpenConversation,
 }: any) {
   const openPreview = usePreview();
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
+  // Groups toggled while this message is drawn; otherwise the remembered choice.
+  const [groupChoices, setGroupChoices] = useState<Map<string, boolean>>(() => new Map());
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState('');
   const [editBusy, setEditBusy] = useState(false);
@@ -3541,7 +3402,7 @@ function MessageView({
   };
   const renderStepGroup = (steps: any[], live: boolean) => {
     const key = steps[0].id;
-    const open = expandedGroups.has(key);
+    const open = groupChoices.get(key) ?? conversationCache.isExpanded(m.id, 'group:' + key);
     const list = (
       <ol className="toolchain-list">
         {steps.map((a: any) => (
@@ -3570,13 +3431,11 @@ function MessageView({
           className="tool-summary"
           aria-expanded={open}
           aria-label={`${open ? 'Hide' : 'Show'} ${steps.length} steps${live ? ', agent is working' : ''}`}
-          onClick={() =>
-            setExpandedGroups((groups) => {
-              const next = new Set(groups);
-              if (!next.delete(key)) next.add(key);
-              return next;
-            })
-          }
+          onClick={() => {
+            // Remembered like a step's details, so a redrawn message keeps the group open.
+            conversationCache.setExpanded(m.id, 'group:' + key, !open);
+            setGroupChoices((choices) => new Map(choices).set(key, !open));
+          }}
         >
           <span className={`toolchain-mark ${live ? 'is-live' : ''}`} aria-hidden="true" />
           <span className={`tool-summary-state ${live ? 'is-live' : ''}`}>
@@ -4076,9 +3935,9 @@ function DelegationField({ enabled = false }: { enabled?: boolean }) {
     <div className="ui-field">
       <label className="check-label">
         <input type="checkbox" name="canDelegate" defaultChecked={enabled} aria-describedby={hintId} />
-        Delegate work and create employees
+        Delegate work to other employees
       </label>
-      <p className="caption" id={hintId}>Allow this agent to assign work to other employees and request new employees. Creating employees from a proposal still needs your approval.</p>
+      <p className="caption" id={hintId}>Allow this agent to hand focused tasks to your other employees.</p>
     </div>
   );
 }
@@ -5750,7 +5609,7 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
         <div className="decline-actions">
           <button
             type="button"
-            className="quiet-button"
+            className="secondary"
             disabled={busy}
             onClick={() => api(`/connections/${c.id}/decline`, { block: false }).catch((e) => fail(e.message))}
           >
@@ -5758,7 +5617,7 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
           </button>
           <button
             type="button"
-            className="quiet-button"
+            className="secondary"
             disabled={busy}
             title={`Employees won't ask for ${serviceName} again. You can allow it later on the Connections page.`}
             onClick={() => api(`/connections/${c.id}/decline`, { block: true }).catch((e) => fail(e.message))}
@@ -6450,6 +6309,7 @@ function PermissionMenu({ employee, fail }: any) {
     {
       id: 'bypass',
       label: employee.harness === 'codex' ? 'Full access' : 'Bypass permissions',
+      short: employee.harness === 'codex' ? 'Full access' : 'Bypass',
       detail: 'Run native tools without approval prompts.',
     },
   ];
@@ -6486,7 +6346,12 @@ function PermissionMenu({ employee, fail }: any) {
           }
         }}
       >
-        {choices.find((c) => c.id === mode)?.label}
+        {/* A phone shows the short name, so the message bar stays on one line. */}
+        <span className="permission-label">{choices.find((c) => c.id === mode)?.label}</span>
+        <span className="permission-label-short" aria-hidden="true">
+          {(choices.find((c) => c.id === mode) as { short?: string; label: string } | undefined)?.short ??
+            choices.find((c) => c.id === mode)?.label}
+        </span>
         <ChevronDown size={14} />
       </button>
       <div
@@ -6675,7 +6540,7 @@ function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySou
     <Modal title="Workspace settings" onClose={close} className="workspace-settings-dialog">
       <div className="workspace-settings-layout">
         <nav className="settings-navigation" aria-label="Settings sections">
-          {['general', ...(w.user.role === 'owner' ? ['voice'] : []), 'notifications', 'memory', 'accounts', 'schedules'].map((t) => (
+          {['general', 'notifications', ...(w.user.role === 'owner' ? ['phone'] : []), 'memory', 'accounts', 'schedules'].map((t) => (
             <button
               type="button"
               aria-current={tab === t ? 'page' : undefined}
@@ -6688,7 +6553,7 @@ function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySou
           ))}
         </nav>
         <div className="settings-scroll">
-          {tab === 'voice' ? <VoiceSettings onSaved={() => void refresh().catch(fail)} /> : tab === 'general' ? (
+          {tab === 'general' ? (
             <form
               id="workspace-preferences"
               className="settings-general"
@@ -6828,6 +6693,8 @@ function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySou
             </>
           ) : tab === 'schedules' ? (
             <RoutinesView workspace={w} onAsk={onAddAgent} />
+          ) : tab === 'phone' ? (
+            <PhoneSettings fail={fail} />
           ) : tab === 'notifications' ? (
             <div className="ui-stack notification-settings">
               <p>Get an alert when someone replies or mentions you.</p>
@@ -6928,7 +6795,7 @@ function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySou
                           throw new Error(
                             'The notification worker is not ready. Enable notifications again.',
                           );
-                        await registration.showNotification('Chief of Staff', {
+                        await registration.showNotification('Abralo', {
                           body: 'A small ping. A working notification.',
                           tag: 'workspace-test-' + Date.now(),
                           icon: '/icon.svg',
@@ -7007,7 +6874,7 @@ function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySou
           )}
         </div>
       </div>
-      {(tab !== 'voice' || dirty || closing) && <footer className="settings-footer">
+      <footer className="settings-footer">
         <div aria-live="polite">
           {settingsError ? (
             <span className="settings-error" role="alert">
@@ -7020,7 +6887,7 @@ function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySou
           ) : (
             status || 'All changes saved'
           )}
-          {tab !== 'general' && tab !== 'voice' && !dirty && (
+          {tab !== 'general' && !dirty && (
             <small>Preferences in this section save as you go.</small>
           )}
         </div>
@@ -7047,7 +6914,7 @@ function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySou
         >
           {saving ? 'Saving…' : 'Save changes'}
         </button>
-      </footer>}
+      </footer>
     </Modal>
   );
 }
