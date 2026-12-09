@@ -44,7 +44,7 @@ import { WorkspaceAccess } from './workspace-access.js';
 import { releaseIdleTaskFolders } from './task-context.js';
 import { Routines } from './routines.js';
 import { EmployeeInput, Harness, SendMessage } from '../../../packages/contracts/src/index.js';
-import { summaryEvent } from '../../../packages/contracts/src/activity-summary.js';
+import { runSummary, summaryEvent } from '../../../packages/contracts/src/activity-summary.js';
 import { ensureDirectory, execFileAsync, killTree, launch } from '../../../packages/host/src/index.js';
 import { ProviderKeys, type KeyHarness } from './provider-keys.js';
 import { CodexAdapter } from './adapters/codex.js';
@@ -55,11 +55,13 @@ import { registerOperations } from './operations.js';
 import { quotaForecasts } from './usage.js';
 import { createMaintenance, type MaintenanceConfig } from './maintenance.js';
 import { registerEmployeeOrderRoutes } from './employee-order.js';
+import { ProjectCreate, createProject, listProjects, registerProjectRoutes } from './projects.js';
 import { ComputerUse } from './computer-use.js';
+import type { GitHubRepos } from './github-repos.js';
 import { APP_VERSION } from './version.js';
 export async function createApp(
   store: Store,
-  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig; friends?: FriendsOptions; keys?: KeysOptions; phones?: Partial<PhonesOptions> } = {},
+  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig; friends?: FriendsOptions; keys?: KeysOptions; phones?: Partial<PhonesOptions>; github?: GitHubRepos } = {},
 ) {
   const app = Fastify({ logger: false, bodyLimit: 200000, trustProxy: false });
   const canonicalDataDirectory = realpathSync(store.dir);
@@ -571,6 +573,8 @@ if ($selected) { [Console]::WriteLine($selected) }
       user: u,
       name: store.setting('workspace.name', 'Workspace'),
       onboarded: store.setting('workspace.onboarded', false),
+      // Projects organise the owner's own agents; other members see agents ungrouped.
+      projects: u.role === 'owner' ? listProjects(store, u.id) : [],
       employees: availableEmployees.filter((e) => !e.deactivatedAt),
       inactiveEmployees: ownedEmployees.filter((e) => !!e.deactivatedAt),
       conversations: conversations.map((conversation) => ({
@@ -984,22 +988,39 @@ if ($selected) { [Console]::WriteLine($selected) }
     const u = owner(req);
     const body = z
       .object({
-        employee: EmployeeInput,
+        employee: EmployeeInput.optional(),
+        employees: z.array(EmployeeInput).max(8).default([]),
+        project: ProjectCreate.optional(),
         userName: z.string().trim().min(1).max(80),
       })
       .parse(req.body);
-    // Setup creates the first employee the human chose. Retries return the same one.
-    const result = store.db.transaction(() => {
-      const prior = store.setting('onboarding.' + u.id);
-      if (prior) return prior;
+    // Setup offers a project and everyday helpers together; either, or both.
+    const helpers = [...(body.employee ? [body.employee] : []), ...body.employees];
+    if (!body.project && !helpers.length) throw new ApiError(400, 'Choose a project or an everyday helper to start.');
+    // Retries return the same result.
+    const prior = store.setting('onboarding.' + u.id);
+    if (prior) return prior;
+    const harness = body.project?.harness ?? helpers[0].harness;
+    assertProviderUsable(harness);
+    let lead: any;
+    if (body.project) {
+      const { project, team } = await createProject(store, access, u.id, body.project, (input) =>
+        store.createEmployee(u.id, input),
+      );
+      lead = { ...team[0], projectId: project.id };
+    }
+    return store.db.transaction(() => {
+      const again = store.setting('onboarding.' + u.id);
+      if (again) return again;
       store.run('UPDATE humans SET name=? WHERE id=?', body.userName, u.id);
-      rememberFirstProvider(store, body.employee.harness);
-      const employee = store.createEmployee(u.id, body.employee);
+      rememberFirstProvider(store, harness);
+      const made = helpers.map((input) => store.createEmployee(u.id, input));
+      // The answer is the agent to open first, plus the helpers so their drafts can be set.
+      const result = { ...(lead ?? made[0]), helpers: made.map((e) => ({ id: e.id, name: e.name, dmId: e.dmId })) };
       store.set('workspace.onboarded', true);
-      store.set('onboarding.' + u.id, employee);
-      return employee;
+      store.set('onboarding.' + u.id, result);
+      return result;
     })();
-    return result;
   });
   app.post('/api/humans/:id/conversation', async (req) => {
     const other = store.user((req.params as any).id),
@@ -1153,7 +1174,7 @@ if ($selected) { [Console]::WriteLine($selected) }
           threadId || '',
         )
         .map((r: any) => ({
-          ...r,
+          ...runSummary(r),
           limit: store.setting('run.limit.' + r.id),
           autoResume: store.setting('run.autoResume.' + r.id, false),
         })),
@@ -1675,6 +1696,13 @@ if ($selected) { [Console]::WriteLine($selected) }
   const dispatchTimer = setInterval(() => void supervisor.dispatch(), 5000);
   dispatchTimer.unref();
   registerEmployeeOrderRoutes(app, store);
+  registerProjectRoutes(app, store, {
+    owner,
+    access,
+    assertProviderUsable,
+    createEmployee: (ownerId, input) => store.createEmployee(ownerId, input),
+    github: options.github,
+  });
   const computer = new ComputerUse(store, supervisor);
   // API keys agents use without seeing them.
   const keys = new Keys(store, supervisor, options.keys);
@@ -1730,8 +1758,10 @@ if ($selected) { [Console]::WriteLine($selected) }
     dispatch: () => void supervisor.dispatch(),
     cancel: (userId, runId) => supervisor.cancel(userId, runId),
   });
-  await friends.start();
-  await phones.start();
+  // Friend and phone links each unlock the key vault; let them finish after the
+  // workspace is already answering. Until then their own calls say they are starting.
+  void friends.start().catch((error) => console.error('Friends could not start:', error));
+  void phones.start().catch((error) => console.error('Phone access could not start:', error));
   // While agents work, keep the computer awake so a phone can reach them. On by
   // default once a phone is paired; a choice in Settings → Phone overrides it.
   const keepAwake = new KeepAwake(options.phones?.keepAwakeLauncher);

@@ -22,10 +22,13 @@ async function run() {
   let saved = await second.load(scope);
   check(saved.views[0]?.data.messages[0].text === 'Cached answer', 'IndexedDB survives a new storage instance');
   check(saved.views[0]?.viewport?.offset === 300 && saved.views[0]?.expanded.length === 1, 'Reading position and expanded activity survive');
-  for (let i = 0; i < 12; i++) await disk.save(scope, row('row-' + i, 'x'.repeat(1800000), Date.now() + i));
+  for (let i = 0; i < 45; i++) await disk.save(scope, row('small-' + i, 'Cached answer', Date.now() + i));
   saved = await disk.load(scope);
-  check(saved.views.length === 8 && !saved.views.some(r => r.view.id === 'first'), 'Only eight recent views survive LRU eviction');
-  check(new TextEncoder().encode(JSON.stringify(saved.views)).length < 16 * 1024 * 1024, 'Total stored payload remains under sixteen MiB');
+  check(saved.views.length === 40 && !saved.views.some(r => r.view.id === 'first'), 'Only forty recent views survive LRU eviction');
+  for (let i = 0; i < 30; i++) await disk.save(scope, row('row-' + i, 'x'.repeat(1800000), Date.now() + 100 + i));
+  saved = await disk.load(scope);
+  check(saved.views.some(r => r.view.id === 'row-29') && !saved.views.some(r => r.view.id === 'row-0'), 'The oldest large views are evicted first');
+  check(new TextEncoder().encode(JSON.stringify(saved.views)).length < 48 * 1024 * 1024, 'Total stored payload remains under forty-eight MiB');
   await disk.save(scope, row('oversized', 'x'.repeat(3 * 1024 * 1024)));
   check(!(await disk.load(scope)).views.some(r => r.view.id === 'oversized'), 'Oversized snapshots are discarded');
   await disk.save(scope, row('expired', 'old', Date.now() - 8 * 86400000));

@@ -21,3 +21,15 @@ export function closestEmployeeSlot(centres: number[], centre: number): number {
     0,
   );
 }
+
+/**
+ * Puts a reordered group (one project's agents) back into the whole saved order,
+ * in the slots that group already held, so other groups keep their order.
+ */
+export function mergeEmployeeOrder(full: unknown, group: string[]): string[] {
+  const list = Array.isArray(full) ? full.filter((id): id is string => typeof id === 'string') : [];
+  const members = new Set(group);
+  const queue = [...group];
+  const merged = list.map((id) => (members.has(id) ? (queue.shift() ?? id) : id));
+  return [...new Set([...merged, ...queue])];
+}

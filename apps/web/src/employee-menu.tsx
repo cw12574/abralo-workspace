@@ -9,12 +9,17 @@ export function EmployeeMenu({
   employee,
   onMark,
   onClose,
+  projects = [],
+  onMove,
 }: {
   target: EmployeeMenuTarget;
   employee: Employee;
   onMark: (unread: boolean) => void;
   onClose: () => void;
+  projects?: { id: string; name: string }[];
+  onMove?: (projectId: string | null) => void;
 }) {
+  const current = projects.find((p) => p.id === employee.projectId);
   const menu = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ left: target.x, top: target.y });
   // The wording stays put while the menu is open, even if something arrives.
@@ -84,6 +89,35 @@ export function EmployeeMenu({
             ? 'Mark as unread'
             : 'Waiting for your answer'}
       </button>
+      {onMove && projects.length > 0 && <hr className="employee-menu-rule" />}
+      {onMove &&
+        projects
+          .filter((p) => p.id !== current?.id)
+          .map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onMove(p.id);
+                finish();
+              }}
+            >
+              Move to {p.name}
+            </button>
+          ))}
+      {onMove && current && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onMove(null);
+            finish();
+          }}
+        >
+          Take off {current.name}
+        </button>
+      )}
     </div>
   );
 }

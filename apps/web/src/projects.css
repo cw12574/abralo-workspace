@@ -1,0 +1,850 @@
+/* Projects: sidebar groups, the project page and the two-step "New project" dialog.
+   Spacing uses the shared tokens; colours stay on theme tokens except the eight
+   project colours, which each have a light and a dark value. */
+
+/* A project's mark is a line drawing in the colour of its text (see project-glyphs.tsx):
+   muted at rest, the accent when selected. No extra palette. */
+.glyph {
+  display: block;
+  flex-shrink: 0;
+}
+.project-mark {
+  color: var(--muted);
+}
+.selected .project-mark,
+.project-chip:hover .project-mark {
+  color: var(--accent);
+}
+.project-tile {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 5px;
+  background: var(--tint);
+}
+.project-tile .project-mark {
+  color: var(--accent);
+}
+
+/* ── Sidebar ───────────────────────────────────────────── */
+.project-group + .project-group {
+  margin-top: var(--space-1);
+}
+.project-nav-item {
+  position: relative;
+}
+.project-fold {
+  position: absolute;
+  z-index: 1;
+  left: -2px;
+  top: 50%;
+  width: 18px;
+  min-height: 22px;
+  padding: 0;
+  transform: translateY(-50%);
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 120ms ease, transform 160ms ease;
+}
+.project-fold svg {
+  transition: transform 160ms ease;
+}
+.is-folded .project-fold svg {
+  transform: rotate(-90deg);
+}
+.project-fold:hover {
+  background: transparent;
+  color: var(--ink);
+}
+.project-nav-item:hover .project-fold,
+.project-fold:focus-visible,
+.is-folded .project-fold {
+  opacity: 1;
+}
+.nav-row.project-row {
+  gap: 10px;
+  padding-left: 18px;
+  font-weight: 500;
+  align-items: center;
+}
+.project-row .project-mark {
+  margin: -1px 0 0 -1px;
+}
+.project-name {
+  flex: 1;
+  min-width: 0;
+}
+.project-summary {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  padding-right: 4px;
+}
+.project-add {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  width: 26px;
+  min-height: 26px;
+  padding: 0;
+  transform: translateY(-50%);
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.project-nav-item:hover .project-add,
+.project-add:focus-visible {
+  opacity: 1;
+}
+.project-nav-item:hover .project-summary {
+  visibility: hidden;
+}
+/* Members sit under the project's name, on a thin line from its colour block. */
+.project-members {
+  position: relative;
+}
+.project-members::before {
+  content: '';
+  position: absolute;
+  left: 23px;
+  top: 2px;
+  bottom: 8px;
+  width: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.project-members .employee-row {
+  padding-left: 34px;
+}
+.project-empty-team {
+  margin: 2px 0 6px 34px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.empty-actions {
+  justify-content: center;
+  margin-top: var(--space-4);
+}
+.nav-start-project {
+  color: var(--muted);
+  border: 1px dashed var(--line);
+  margin: 4px 0 2px;
+}
+.nav-start-project:hover {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+/* ── Conversation header chip ──────────────────────────── */
+.project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 10px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 12px;
+  flex-shrink: 0;
+  max-width: 200px;
+}
+.project-chip span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-chip:hover {
+  color: var(--ink);
+  background: var(--raised);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+
+/* ── Project page ──────────────────────────────────────── */
+.project-title {
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+  min-width: 0;
+}
+.project-title-button {
+  min-height: 0;
+  padding: 0 4px;
+  margin-left: -4px;
+  font: inherit;
+  font-weight: 500;
+}
+.project-title-input {
+  font-size: 16px;
+  font-weight: 500;
+  padding: 2px 6px;
+  min-height: 0;
+  margin: 0 0 3px -6px;
+}
+.project-view {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+.project-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--space-8) 28px 48px;
+  display: grid;
+  gap: var(--space-8);
+}
+.project-section {
+  display: grid;
+  gap: var(--space-2);
+}
+.project-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 32px;
+}
+.project-section h2 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.project-section > .caption {
+  margin: 0;
+}
+.project-notes {
+  width: 100%;
+  resize: none;
+  margin-top: var(--space-1);
+  padding: var(--space-4) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  line-height: 1.6;
+  font-size: 14px;
+  overflow: hidden;
+}
+.project-notes::placeholder {
+  color: color-mix(in srgb, var(--muted) 80%, transparent);
+}
+.project-team {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.project-member {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-right: var(--space-3);
+}
+.project-member + .project-member {
+  border-top: 1px solid var(--line);
+}
+.project-member-open {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: 0;
+  text-align: left;
+}
+.project-member-text {
+  display: grid;
+  min-width: 0;
+}
+.project-member-text strong {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-member-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-member-remove {
+  opacity: 0;
+  font-size: 12px;
+}
+.project-member:hover .project-member-remove,
+.project-member-remove:focus-visible {
+  opacity: 1;
+}
+.project-team-empty {
+  padding: var(--space-4);
+  color: var(--muted);
+  font-size: 13px;
+}
+.project-add-panel {
+  padding: var(--space-4);
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+.project-add-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.project-add-roles,
+.project-add-existing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.project-add-roles button {
+  min-height: 32px;
+  padding: 4px 12px 4px 10px;
+  font-size: 13px;
+}
+.project-add-agent {
+  min-height: 32px;
+  padding: 4px 10px 4px 5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--raised);
+  font-size: 13px;
+  gap: 7px;
+}
+.project-add-agent svg:last-child {
+  color: var(--muted);
+}
+.project-folder {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+}
+.project-folder > svg {
+  margin-top: 3px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.project-folder span {
+  display: grid;
+  min-width: 0;
+}
+.project-folder strong {
+  font-weight: 500;
+}
+.project-folder small {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-where .caption {
+  margin: 0;
+}
+.project-danger {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.project-danger span {
+  font-size: 13px;
+}
+
+/* ── New project dialog and setup ──────────────────────── */
+.dialog-lede {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.source-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.source-option {
+  display: grid;
+  justify-content: stretch;
+  justify-items: start;
+  align-content: start;
+  gap: 2px;
+  min-height: 96px;
+  padding: var(--space-3) var(--space-3) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  text-align: left;
+}
+.source-option strong {
+  font-weight: 500;
+  font-size: 13.5px;
+}
+.source-option small {
+  font-size: 12px;
+}
+.source-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  transition: color 120ms ease;
+}
+.source-option:hover .source-icon,
+.source-option[aria-checked='true'] .source-icon {
+  color: var(--accent);
+}
+.source-option:hover {
+  background: var(--raised);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.source-option[aria-checked='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.source-chosen {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 6px 6px 6px 12px;
+  border-radius: 8px;
+  background: var(--tint);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.source-chosen > svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.source-chosen span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.source-chosen .quiet-button {
+  min-height: 28px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+/* What Abralo worked out about the choice: a quiet line under it, never a question. */
+.source-detail {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: calc(-1 * var(--space-1)) 0 0;
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  animation: source-detail-in 200ms ease-out both;
+}
+.source-detail > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--accent);
+}
+.source-detail span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.source-detail strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+@keyframes source-detail-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .source-detail {
+    animation: none;
+  }
+}
+.source-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.team-roles,
+.team-existing fieldset {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.team-role {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 10px var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.team-role input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  margin: 0;
+}
+.team-role span {
+  display: grid;
+  min-width: 0;
+}
+.team-role strong {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-role .avatar {
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+.team-role.is-on {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--tint) 55%, var(--raised));
+}
+.team-role.is-on .avatar {
+  opacity: 1;
+}
+.team-role:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.team-tick {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--paper);
+}
+.team-role.is-on .team-tick {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.team-existing summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 4px 0;
+}
+.team-existing[open] summary {
+  margin-bottom: var(--space-2);
+}
+.team-existing fieldset {
+  max-height: 220px;
+  overflow-y: auto;
+}
+.new-project-dialog .add-employee-footer {
+  justify-content: flex-end;
+}
+.dialog-steps {
+  display: inline-flex;
+  gap: 6px;
+  margin-right: auto;
+}
+.dialog-steps span {
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  transition: background 160ms ease;
+}
+.dialog-steps span.is-current {
+  background: var(--accent);
+}
+@media (max-width: 720px) {
+  .source-options {
+    grid-template-columns: 1fr;
+  }
+  .source-option {
+    min-height: 0;
+    grid-template-columns: auto 1fr;
+    column-gap: var(--space-3);
+    align-items: center;
+  }
+  .source-icon {
+    grid-row: span 2;
+    margin: 0;
+  }
+  .project-page {
+    padding: var(--space-6) var(--space-4) 40px;
+    gap: var(--space-6);
+  }
+  .project-member-remove {
+    opacity: 1;
+  }
+  .project-fold {
+    opacity: 1;
+  }
+  .project-add {
+    opacity: 1;
+  }
+  .project-nav-item .project-summary {
+    padding-right: 28px;
+  }
+}
+
+/* ── Setup ─────────────────────────────────────────────── */
+.setup-start {
+  gap: var(--space-5);
+}
+.setup-section {
+  gap: var(--space-3);
+}
+.setup-section + .setup-section {
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+}
+.setup-section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+}
+.setup-section-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.setup-section-head .caption {
+  margin-left: auto;
+}
+.setup-section-mark {
+  color: var(--accent);
+}
+.setup-detail {
+  animation: setup-reveal 180ms ease-out;
+}
+.setup-detail .ui-field > span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.setup-start .form-actions {
+  margin-top: 0;
+}
+.setup-start .aside-note {
+  margin-top: calc(var(--space-2) * -1);
+  text-align: right;
+}
+.setup-start {
+  min-width: 0;
+}
+@keyframes setup-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .setup-detail {
+    animation: none;
+  }
+}
+@media (max-width: 720px) {
+}
+
+/* ── Choosing a GitHub repository ───────────────────────── */
+/* One panel: the search box, your repositories, and who GitHub thinks you are. */
+.repo-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  overflow: hidden;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.repo-picker:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.repo-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  color: var(--muted);
+}
+.repo-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 11px 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+.repo-search input:focus-visible {
+  outline: none;
+}
+.repo-list {
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border-top: 1px solid var(--line);
+  /* About five and a half rows, so it is clear the list scrolls. */
+  max-height: 266px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.repo-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.repo-row.is-active {
+  background: var(--tint);
+  color: var(--accent);
+}
+.repo-text {
+  display: grid;
+  min-width: 0;
+}
+.repo-text strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 500;
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-text small {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-lock {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.repo-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.repo-row.is-active .repo-meta {
+  color: var(--accent);
+}
+.repo-empty {
+  padding: 14px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.repo-skeleton {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px 9px 36px;
+}
+.repo-skeleton span {
+  height: 9px;
+  width: 42%;
+  border-radius: 4px;
+  background: var(--line);
+  animation: repo-skeleton-pulse 1.4s ease-in-out infinite;
+}
+.repo-skeleton span + span {
+  width: 64%;
+  opacity: 0.6;
+}
+.repo-skeleton:nth-child(2) span:first-child {
+  width: 30%;
+}
+.repo-skeleton:nth-child(3) span:first-child {
+  width: 52%;
+}
+@keyframes repo-skeleton-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+.repo-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 6px 6px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.repo-footer strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+.repo-refresh {
+  min-height: 26px;
+  padding: 2px 7px;
+}
+.repo-refresh .is-spinning {
+  animation: repo-spin 0.8s linear infinite;
+}
+@keyframes repo-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.repo-chosen .repo-lock {
+  margin-left: -4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .repo-skeleton span,
+  .repo-refresh .is-spinning {
+    animation: none;
+  }
+}
+@media (max-width: 720px) {
+  .repo-list {
+    max-height: 40vh;
+  }
+  .repo-search input {
+    font-size: 16px; /* Stops phones zooming in on focus. */
+  }
+}

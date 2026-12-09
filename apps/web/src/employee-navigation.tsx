@@ -33,8 +33,11 @@ export function AgentNavigationRow({
   onIntentEnd,
   onMenu,
   reorderDescriptionId,
+  displayName,
 }: {
   employee: any;
+  /** A shorter name to show, such as "Engineer" under its project; the full name stays its label. */
+  displayName?: string;
   unread: boolean;
   selected: boolean;
   onClick: () => void;
@@ -83,7 +86,9 @@ export function AgentNavigationRow({
         <span className={`agent-avatar${working ? ' is-working' : ''}`} aria-hidden="true">
           {avatar}
         </span>
-        <span className="employee-name">{employee.name}</span>
+        <span className="employee-name" title={displayName ? employee.name : undefined}>
+          {displayName || employee.name}
+        </span>
         {employee.remote && (
           <span className="member-kind" title={`Runs on ${employee.remote.owner}'s computer`}>
             {employee.remote.owner}'s

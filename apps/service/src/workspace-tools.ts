@@ -12,6 +12,7 @@ import { execFileAsync, ensureDirectory } from '../../../packages/host/src/index
 import type { createMaintenance } from './maintenance.js';
 import { ComputerUse } from './computer-use.js';
 import { APP_VERSION } from './version.js';
+import { teammates } from './projects.js';
 export async function registerWorkspaceTools(
   app: any,
   s: Store,
@@ -472,7 +473,9 @@ export async function registerWorkspaceTools(
           return result(routines.setEnabled(id, run.user_id, action === 'resume'));
         },
       );
-    if (employee.canDelegate)
+    // Project teammates may always hand work to each other; anyone else needs the setting.
+    const team = teammates(s, employee as any);
+    if (employee.canDelegate || team.length)
       server.registerTool(
         'workspace_delegate',
         {
@@ -502,6 +505,8 @@ export async function registerWorkspaceTools(
           const target = s.employee(employeeId);
           if (!target || !s.canUseEmployee(run.user_id, target.id))
             return result({ error: 'Employee unavailable' });
+          if (!employee.canDelegate && !team.some((t) => t.id === target.id))
+            return result({ error: `You can hand work only to your project teammates: ${team.map((t) => `${t.name} (${t.id})`).join(', ')}.` });
           const destination = s.one(
             "SELECT c.id FROM conversations c JOIN members m ON m.conversation_id=c.id WHERE c.kind='dm' AND c.employee_id=? AND m.user_id=?",
             target.id,

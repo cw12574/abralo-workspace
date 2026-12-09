@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Store } from '../apps/service/src/store.js';
 import { createApp } from '../apps/service/src/app.js';
 
-// Setup: your name, your first employee, then its agent account. Lands in that conversation
+// Setup: your name, then what you want help with first (sign-in only when nothing is connected).
 // with a ready-made employee's request waiting, unsent, in the composer.
 process.env.WORKSPACE_HOST = 'fixture';
 delete process.env.WORKSPACE_MAINTENANCE_JOB;
@@ -37,21 +37,18 @@ try {
     }
     await page.getByRole('textbox', { name: 'Your name', exact: true }).fill('Morgan');
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Create your first employee.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Set up your first team.' })).toBeVisible();
     await expect(page.getByText('News Briefer')).toHaveCount(0);
-    await page.getByRole('button', { name: /Inbox Helper/ }).click();
-    await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Inbox Helper');
+    await page.getByRole('button', { name: /^Inbox Helper/ }).click();
     for (const theme of ['light', 'dark']) {
       await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
       await page.waitForTimeout(700);
       await page.screenshot({ path: `evidence/first-employee-2-${width}-${theme}.png`, fullPage: true });
     }
-    // Clearing the template and typing your own also works; pick it again for the draft check.
-    await page.getByRole('button', { name: /Inbox Helper/ }).click();
-    await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('');
-    await page.getByRole('button', { name: /Inbox Helper/ }).click();
-    await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Connect Inbox Helper.' })).toBeVisible();
+    // Untick and tick again: helpers toggle, and Start waits for at least one.
+    await page.getByRole('button', { name: /^Inbox Helper/ }).click();
+    await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: /^Inbox Helper/ }).click();
     const start = page.getByRole('button', { name: 'Start with Inbox Helper', exact: true });
     await expect(start).toBeEnabled();
     for (const theme of ['light', 'dark']) {
@@ -70,8 +67,8 @@ try {
       expect(employee[0].instructions).toContain('Gmail');
       expect(store.all('SELECT id FROM messages')).toHaveLength(0);
       await page.screenshot({ path: `evidence/first-employee-4-${width}-light.png` });
-      checks.push('laptop: name → template employee → connect → conversation with unsent suggested request; nothing sent');
-    } else checks.push('phone: all three steps fit and work in both themes');
+      checks.push('laptop: name → one setup screen → ready-made helper → conversation with unsent suggested request; nothing sent');
+    } else checks.push('phone: both setup steps fit and work in both themes');
     expect(errors).toEqual([]);
     await page.close();
   }

@@ -10,7 +10,7 @@ body:
     id: version
     attributes:
       label: Abralo version or commit
-      placeholder: v1.0.2, or the commit if building from source
+      placeholder: v1.0.3, or the commit if building from source
     validations:
       required: true
   - type: input

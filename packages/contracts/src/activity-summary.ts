@@ -18,6 +18,12 @@ export function activitySummary(activity: Activity): Activity {
   };
 }
 
+// History needs a run's state, not its token accounting or provider session.
+export function runSummary<T extends Record<string, any>>(run: T) {
+  const { usage, native_session, context_key, ...summary } = run;
+  return summary;
+}
+
 export function messageSummary(message: Message): Message {
   return message.activity?.length
     ? { ...message, activity: message.activity.map(activitySummary) }

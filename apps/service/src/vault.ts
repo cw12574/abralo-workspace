@@ -9,10 +9,13 @@ export class Vault {
   ) {}
   private static opening = new Map<string, Promise<Vault>>();
   /** Callers opening a new vault together must share one key, not each write their own. */
+  // Unlocking the key starts PowerShell on Windows (seconds just after sign-in), so it
+  // is done once per process; only a failed attempt is tried again.
   static open(dir: string): Promise<Vault> {
     const pending = Vault.opening.get(dir);
     if (pending) return pending;
-    const work = Vault.load(dir).finally(() => Vault.opening.delete(dir));
+    const work = Vault.load(dir);
+    work.catch(() => Vault.opening.delete(dir));
     Vault.opening.set(dir, work);
     return work;
   }

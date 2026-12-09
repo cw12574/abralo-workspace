@@ -16,9 +16,9 @@ export interface ConversationStorage {
   purge(scope: string, allowed?: string[], employees?: string[]): Promise<void>;
 }
 
-const MAX_BYTES = 16 * 1024 * 1024;
+const MAX_BYTES = 48 * 1024 * 1024;
 const MAX_VIEW_BYTES = 2 * 1024 * 1024;
-const MAX_VIEWS = 8;
+const MAX_VIEWS = 40;
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const key = (scope: string, view: ConversationView) =>
   JSON.stringify([scope, view.id, view.threadId || '', view.before || 'latest']);

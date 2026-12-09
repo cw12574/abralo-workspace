@@ -56,8 +56,46 @@ if (current && !matchesWorkspace(current)) {
     `A different Workspace build or data directory is already using port ${port}. It was left running. Stop it before opening this workspace; no new workspace was started.`,
   );
 }
-if (!current) {
-  const log = join(data, 'service.log');
+// A service that is still starting (another launcher, or a sign-in shortcut) owns the
+// workspace: wait for it rather than starting a second copy.
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+};
+const starting = () => {
+  try {
+    const held = JSON.parse(readFileSync(join(data, 'service.lock'), 'utf8'));
+    return Number.isInteger(held.pid) && alive(held.pid) && Date.now() - Date.parse(held.startedAt) < 5 * 60_000
+      ? held.pid
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const log = join(data, 'service.log');
+// Just after sign-in a computer can be busy for minutes; give up only if the service
+// process has gone, or after five minutes.
+async function waitForService(pid) {
+  const deadline = Date.now() + 5 * 60_000;
+  while (Date.now() < deadline) {
+    current = await health();
+    if (matchesWorkspace(current)) return;
+    if (current)
+      throw new Error(
+        `Port ${port} answered with a different Workspace build or data directory. The launcher did not open it.`,
+      );
+    if (!alive(pid) && !starting()) throw new Error('Workspace stopped while starting. See ' + log);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error('Workspace did not start within five minutes. See ' + log);
+}
+const already = !current && starting();
+if (already) await waitForService(already);
+else if (!current) {
   if (existsSync(log) && statSync(log).size > 2 * 1024 * 1024) {
     rmSync(join(data, 'service.previous.log'), { force: true });
     renameSync(log, join(data, 'service.previous.log'));
@@ -72,23 +110,7 @@ if (!current) {
   });
   child.unref();
   closeSync(fd);
-  let ready = false;
-  // Cold native installations on slower disks can exceed the old 20s window.
-  const readyDeadline = Date.now() + 60000;
-  while (Date.now() < readyDeadline) {
-    current = await health();
-    if (matchesWorkspace(current)) {
-      ready = true;
-      break;
-    }
-    if (current) {
-      throw new Error(
-        `Port ${port} answered with a different Workspace build or data directory. The launcher did not open it.`,
-      );
-    }
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  if (!ready) throw new Error('Workspace did not start. See ' + log);
+  await waitForService(child.pid);
 }
 if (!process.argv.includes('--background')) {
   const token = readFileSync(join(data, 'bootstrap.key'), 'utf8').trim();
