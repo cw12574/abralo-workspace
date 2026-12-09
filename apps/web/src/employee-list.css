@@ -32,7 +32,18 @@
   opacity: 0.5;
 }
 .employee-list.is-reordering {
+  z-index: 5;
   cursor: grabbing;
+}
+/* A project (or the loose list) an agent is being dragged onto. */
+[data-project-drop] {
+  border-radius: 8px;
+  transition: background 140ms ease;
+}
+[data-project-drop].is-drop-target {
+  background: color-mix(in srgb, var(--tint) 50%, transparent);
+  outline: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: -1px;
 }
 .employee-list.is-reordering .employee-row,
 .employee-list.is-reordering .agent-avatar {

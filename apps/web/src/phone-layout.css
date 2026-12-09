@@ -92,6 +92,11 @@ html {
     padding: 8px 0 12px;
     scrollbar-gutter: auto;
   }
+  /* Thumb-sized, and a little clear of the message box. */
+  .jump-to-latest-button {
+    --jump-size: 40px;
+    bottom: var(--space-2);
+  }
   /* The avatar joins the name line, so the words get the whole width. */
   .message {
     display: grid;
@@ -273,7 +278,6 @@ html {
     border-radius: 20px;
   }
   /* Hints and labels that wrapped the bar onto a second row. */
-  .composer-steer-hint,
   .composer-provider {
     display: none;
   }

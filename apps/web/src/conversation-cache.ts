@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { api } from './api';
 import { IndexedConversationStorage, type ConversationStorage } from './conversation-storage';
-import { messageSummary, summaryEvent } from '../../../packages/contracts/src/activity-summary';
+import { messageSummary, runSummary, summaryEvent } from '../../../packages/contracts/src/activity-summary';
 import type { Message } from '../../../packages/contracts/src/index';
 
 export type ConversationView = {
@@ -111,8 +111,8 @@ export class ConversationCache {
   private restoring: Promise<void> = Promise.resolve();
   constructor(
     private fetcher = api,
-    private maxViews = 8,
-    private maxBytes = 16 * 1024 * 1024,
+    private maxViews = 40,
+    private maxBytes = 48 * 1024 * 1024,
     private storage: ConversationStorage | undefined = typeof indexedDB === 'undefined'
       ? undefined
       : new IndexedConversationStorage(),
@@ -189,6 +189,7 @@ export class ConversationCache {
     return this.restoring;
   }
   clear() {
+    this.warmQueue = [];
     const oldScope = this.scope;
     this.scope = '';
     this.generation++;
@@ -353,9 +354,35 @@ export class ConversationCache {
       bytes: [...this.entries.values()].reduce((sum, entry) => sum + entry.bytes, 0),
     };
   }
-  load(view: ConversationView, force = false): Promise<void> {
+  private warmQueue: ConversationView[] = [];
+  private warming = false;
+  /**
+   * Loads conversations ahead of a click, one at a time, so switching never waits
+   * on the network. Live events then keep each one current. A newer list replaces
+   * whatever has not started yet.
+   */
+  warm(views: ConversationView[]) {
+    this.warmQueue = views.slice(0, this.maxViews);
+    if (this.warming) return;
+    this.warming = true;
+    void (async () => {
+      try {
+        while (this.warmQueue.length) {
+          const view = this.warmQueue.shift()!;
+          const entry = this.entries.get(pageKey(view));
+          if (!this.access.has(view.id) || entry?.request || (entry?.snapshot.data && !entry.stale))
+            continue;
+          await this.load(view, false, true).catch(() => {});
+        }
+      } finally {
+        this.warming = false;
+      }
+    })();
+  }
+  load(view: ConversationView, force = false, background = false): Promise<void> {
     const entry = this.entry(view);
-    entry.touched = ++this.tick;
+    // Background loads must not make an unvisited conversation look recently used.
+    if (!background) entry.touched = ++this.tick;
     if (entry.request) return entry.request;
     if (!force && !entry.stale && entry.snapshot.data && Date.now() - entry.fetched < 30000)
       return Promise.resolve();
@@ -682,7 +709,7 @@ function reduceEvent(
   if (event.type === 'run.changed') {
     if ((p.thread_id || '') !== (view.threadId || '')) return { data, dirty: false };
     return {
-      data: { ...data, runs: [p, ...data.runs.filter((run) => run.id !== p.id)].slice(0, 100) },
+      data: { ...data, runs: [runSummary(p), ...data.runs.filter((run) => run.id !== p.id)].slice(0, 100) },
       dirty: !data.runs.some((run) => run.id === p.id),
     };
   }

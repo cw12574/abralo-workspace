@@ -18,6 +18,7 @@ import {
   Search,
   Paperclip,
   ArrowUp,
+  ArrowDown,
   Square,
   X,
   ChevronDown,
@@ -25,6 +26,7 @@ import {
   Plug,
   Smartphone,
   Users,
+  FolderPlus,
   Menu,
   Check,
   ArrowLeft,
@@ -58,6 +60,22 @@ import '@fontsource/ibm-plex-mono/400.css';
 import './style.css';
 import { WorkspaceMark, AgentNavigationRow } from './employee-navigation';
 import { EmployeeList } from './employee-list';
+import { Avatar, Modal } from './primitives';
+import { ProjectGlyph } from './project-glyphs';
+import {
+  NewProject,
+  ProjectGroup,
+  ProjectMark,
+  ProjectTitle,
+  ProjectView,
+  SourcePicker,
+  TeamPicker,
+  startingHarness,
+  starterFor,
+  useSuggestion,
+  type Project,
+  type Source,
+} from './projects';
 import { EmployeeMenu, type EmployeeMenuTarget } from './employee-menu';
 import { SidePanel } from './side-panel';
 import { tableComponents } from './reply-table';
@@ -146,98 +164,6 @@ function activityTimeLabel(value?: string) {
   return Number.isNaN(time.getTime())
     ? ''
     : time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-function Avatar({
-  id,
-  name,
-  human = false,
-  size = 30,
-}: {
-  id: string;
-  name: string;
-  human?: boolean;
-  size?: number;
-}) {
-  let seed = 0;
-  for (const char of id) seed = (seed * 31 + char.charCodeAt(0)) >>> 0;
-  return human ? (
-    <span className="avatar human" style={{ width: size, height: size }}>
-      {name.slice(0, 1)}
-    </span>
-  ) : (
-    <svg
-      className="avatar agent"
-      width={size}
-      height={size}
-      viewBox="0 0 7 7"
-      aria-label={`${name}, agent`}
-    >
-      <rect width="7" height="7" rx="1" fill="var(--tint)" />
-      {Array.from({ length: 25 }, (_, i) =>
-        (seed >> (Math.floor(i / 5) * 3 + Math.min(i % 5, 4 - (i % 5))) % 24) & 1 || i === 12 ? (
-          <rect
-            key={i}
-            x={1 + (i % 5)}
-            y={1 + Math.floor(i / 5)}
-            width=".8"
-            height=".8"
-            rx=".1"
-            fill="var(--accent)"
-          />
-        ) : null,
-      )}
-    </svg>
-  );
-}
-function Modal({
-  title,
-  onClose,
-  children,
-  className,
-  busy = false,
-}: {
-  className?: string;
-  title: string;
-  onClose: () => void;
-  children: React.ReactNode;
-  busy?: boolean;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const backdropPress = useRef(false);
-  const outside = (
-    e: React.MouseEvent<HTMLDialogElement> | React.PointerEvent<HTMLDialogElement>,
-  ) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-  };
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className={className}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) onClose();
-      }}
-      onPointerDown={(e) => {
-        backdropPress.current = outside(e);
-      }}
-      onClick={(e) => {
-        if (!busy && backdropPress.current && outside(e)) onClose();
-        backdropPress.current = false;
-      }}
-    >
-      <header>
-        <h2>{title}</h2>
-        <button className="icon" aria-label="Close" disabled={busy} onClick={onClose}>
-          <X size={18} />
-        </button>
-      </header>
-      {children}
-    </dialog>
-  );
 }
 function NavigationActions({
   label,
@@ -446,7 +372,7 @@ function App() {
         '',
     ),
     [view, setView] = useState(
-      ['connections', 'usage'].includes(localStorage.getItem('active-view') || '')
+      ['connections', 'usage', 'project'].includes(localStorage.getItem('active-view') || '')
         ? localStorage.getItem('active-view')!
         : 'chat',
     ),
@@ -465,10 +391,16 @@ function App() {
     [toast, setToast] = useState<any>(null),
     [providers, setProviders] = useState<ProviderInfo[]>([]),
     [search, setSearch] = useState(''),
-    [results, setResults] = useState<Message[]>([]);
+    [results, setResults] = useState<Message[]>([]),
+    [activeProject, setActiveProject] = useState(() => localStorage.getItem('active-project') || ''),
+    [projectAdding, setProjectAdding] = useState(0),
+    [addTo, setAddTo] = useState<string | null>(null);
   useEffect(() => {
     if (selected) localStorage.setItem('active-conversation', selected);
   }, [selected]);
+  useEffect(() => {
+    if (activeProject) localStorage.setItem('active-project', activeProject);
+  }, [activeProject]);
   useEffect(() => {
     localStorage.setItem('active-view', view);
   }, [view]);
@@ -511,6 +443,12 @@ function App() {
     );
     await conversationCache.ready();
     setWorkspace(w);
+    // Have every conversation ready before it is clicked: unread ones first, and
+    // after the open one has had a moment to load.
+    const views = [...w.conversations]
+      .sort((a: any, b: any) => Number(!!b.unread) - Number(!!a.unread))
+      .map((item: any) => ({ id: item.id, employeeId: item.employeeId || undefined }));
+    setTimeout(() => conversationCache.warm(views), 800);
     setSelected((v: string) =>
       w.conversations.some((conversation: any) => conversation.id === v)
         ? v
@@ -822,6 +760,16 @@ function App() {
         .catch((e) => setError(e.message));
     setMobile(false);
   };
+  /** Opens a project's page; `adding` opens its "Add to team" panel too. */
+  const openProject = (id: string, adding = false) => {
+    setPreview(null);
+    setPanelExpanded(false);
+    setThread(null);
+    setActiveProject(id);
+    if (adding) setProjectAdding((n) => n + 1);
+    setView('project');
+    setMobile(false);
+  };
   async function openMessage(messageId: string) {
     try {
       const message = await api('/messages/' + encodeURIComponent(messageId) + '?activity=summary');
@@ -947,6 +895,46 @@ function App() {
         error={error}
       />
     );
+  const isOwner = workspace.user.role === 'owner';
+  const projects: Project[] = workspace.projects ?? [];
+  const projectOf = (e: any) => projects.find((p) => p.id === e?.projectId);
+  const looseEmployees = workspace.employees.filter((e: any) => !projectOf(e));
+  // Moves show at once; the workspace confirms, or puts the agent back with the reason.
+  const moveToProject = (id: string, projectId: string | null) => {
+    setWorkspace((w: any) => ({
+      ...w,
+      employees: w.employees.map((e: any) => (e.id === id ? { ...e, projectId: projectId ?? undefined } : e)),
+    }));
+    void api(`/employees/${id}/project`, { projectId }, 'PUT')
+      .catch((e: any) => setError(e.message))
+      .finally(() => refresh());
+  };
+  const employeeUnread = (e: any) =>
+    Boolean(e.attentionUnread || workspace.conversations.find((c: any) => c.id === e.dmId)?.unread > 0);
+  const openedProject = view === 'project' ? projects.find((p) => p.id === activeProject) : undefined;
+  // Under its project, "Strava coach Engineer" reads as just "Engineer".
+  // Only a word is dropped to: "Notebook 2" stays "Notebook 2", never "2".
+  const shortName = (e: Employee) => {
+    const project = projectOf(e);
+    if (!project || !e.name.toLowerCase().startsWith(project.name.toLowerCase() + ' ')) return undefined;
+    const rest = e.name.slice(project.name.length + 1).trim();
+    return /^\p{L}/u.test(rest) ? rest : undefined;
+  };
+  const agentRow = (e: Employee, reorderDescriptionId: string) => (
+    <AgentNavigationRow
+      key={e.id}
+      employee={e}
+      displayName={shortName(e)}
+      reorderDescriptionId={reorderDescriptionId}
+      selected={selected === e.dmId && view === 'chat'}
+      unread={employeeUnread(e)}
+      onClick={() => choose(e.dmId)}
+      onIntent={() => prefetchConversation(e.dmId)}
+      onIntentEnd={cancelPrefetch}
+      onMenu={e.remote ? undefined : (row, x, y) => setEmployeeMenu({ id: e.id, row, x, y })}
+      avatar={<Avatar id={e.id} name={e.name} size={26} />}
+    />
+  );
   const conversation = workspace.conversations.find((c: any) => c.id === selected),
     employee = workspace.employees.find((e: Employee) => e.id === conversation?.employeeId),
     inactiveEmployee = (workspace.inactiveEmployees ?? []).find(
@@ -1011,6 +999,8 @@ function App() {
           employee={menuEmployee}
           onMark={(unread) => void markEmployee(menuEmployee, unread)}
           onClose={() => setEmployeeMenu(null)}
+          projects={isOwner ? projects : []}
+          onMove={isOwner ? (projectId) => moveToProject(menuEmployee.id, projectId) : undefined}
         />
       )}
       <aside className={mobile ? 'sidebar open' : 'sidebar'}>
@@ -1025,31 +1015,72 @@ function App() {
           <ChevronDown size={15} />
         </button>
         <nav>
+          {isOwner && (
+            <div className="nav-title">
+              <span>Projects</span>
+              <button className="icon" aria-label="New project" title="New project" onClick={() => setModal('project')}>
+                <Plus size={15} />
+              </button>
+            </div>
+          )}
+          {isOwner && !projects.length && (
+            <button className="nav-row nav-start-project" onClick={() => setModal('project')}>
+              <FolderPlus size={16} />
+              <span>Start a project</span>
+            </button>
+          )}
+          {projects.map((p) => {
+            const members = workspace.employees.filter((e: any) => e.projectId === p.id);
+            return (
+              <ProjectGroup
+                key={p.id}
+                project={p}
+                members={members}
+                selected={view === 'project' && activeProject === p.id}
+                unread={employeeUnread}
+                onOpen={() => openProject(p.id)}
+                onAdd={() => {
+                  setAddTo(p.id);
+                  setModal('employee');
+                }}
+              >
+                <EmployeeList
+                  key={workspace.user.id + ':' + p.id}
+                  employees={members}
+                  userId={workspace.user.id}
+                  group={p.id}
+                  onMoveTo={isOwner ? moveToProject : undefined}
+                >
+                  {agentRow}
+                </EmployeeList>
+              </ProjectGroup>
+            );
+          })}
+          {/* Always here: adding someone is one click from the sidebar. */}
+          <section className="employee-drop-zone" data-project-drop="" data-project-name="Other employees" aria-label="Employees">
           <div className="nav-title">
-            <span>Employees</span>
-            <button className="icon" aria-label="Add employee" onClick={() => setModal('employee')}>
+            <span>{projects.length && looseEmployees.length ? 'Other employees' : 'Employees'}</span>
+            <button
+              className="icon"
+              aria-label="Add employee"
+              title="Add employee"
+              onClick={() => {
+                setAddTo(null);
+                setModal('employee');
+              }}
+            >
               <Plus size={15} />
             </button>
           </div>
-          <EmployeeList key={workspace.user.id} employees={workspace.employees} userId={workspace.user.id}>
-          {(e, reorderDescriptionId) => (
-            <AgentNavigationRow
-              key={e.id}
-              employee={e}
-              reorderDescriptionId={reorderDescriptionId}
-              selected={selected === e.dmId && view === 'chat'}
-              unread={Boolean(
-                e.attentionUnread ||
-                  workspace.conversations.find((c: any) => c.id === e.dmId)?.unread > 0,
-              )}
-              onClick={() => choose(e.dmId)}
-              onIntent={() => prefetchConversation(e.dmId)}
-              onIntentEnd={cancelPrefetch}
-              onMenu={e.remote ? undefined : (row, x, y) => setEmployeeMenu({ id: e.id, row, x, y })}
-              avatar={<Avatar id={e.id} name={e.name} size={26} />}
-            />
-          )}
+          <EmployeeList
+            key={workspace.user.id}
+            employees={looseEmployees}
+            userId={workspace.user.id}
+            onMoveTo={isOwner && projects.length ? moveToProject : undefined}
+          >
+            {agentRow}
           </EmployeeList>
+          </section>
           {(workspace.inactiveEmployees?.length ?? 0) > 0 && (
             <>
               <div className="nav-title inactive-nav-title">
@@ -1272,6 +1303,15 @@ function App() {
                 <p>How much room your team has.</p>
               </div>
             </>
+          ) : openedProject ? (
+            <ProjectTitle
+              project={openedProject}
+              team={workspace.employees.filter((e: any) => e.projectId === openedProject.id).length}
+              fail={setError}
+              onChanged={refresh}
+            />
+          ) : view === 'project' ? (
+            <h1>Workspace</h1>
           ) : conversation ? (
             employee && !employee.remote ? (
               <button
@@ -1287,6 +1327,16 @@ function App() {
             )
           ) : (
             <h1>Workspace</h1>
+          )}
+          {view === 'chat' && conversation && projectOf(employee) && (
+            <button
+              className="project-chip"
+              title={`Open ${projectOf(employee)!.name}`}
+              onClick={() => openProject(projectOf(employee)!.id)}
+            >
+              <ProjectMark project={projectOf(employee)!} size={9} />
+              <span>{projectOf(employee)!.name}</span>
+            </button>
           )}
           <div className={`search-anchor${modal === 'search' ? ' open' : ''}`} ref={searchAnchor}>
             <button
@@ -1376,6 +1426,30 @@ function App() {
             avatar={(id: string, name: string) => <Avatar id={id} name={name} size={24} />}
             onOpenConnections={() => setView('connections')}
           />
+        ) : view === 'project' ? (
+          openedProject ? (
+            <ProjectView
+              key={openedProject.id + ':' + projectAdding}
+              project={openedProject}
+              startAdding={projectAdding > 0}
+              employees={workspace.employees}
+              providers={providers}
+              unread={employeeUnread}
+              onOpenAgent={(dmId) => choose(dmId)}
+              onChanged={refresh}
+              onRemoved={() => {
+                setProjectAdding(0);
+                setView('chat');
+              }}
+              fail={setError}
+            />
+          ) : (
+            <div className="empty">
+              <FolderPlus size={32} />
+              <h2>This project was removed</h2>
+              <p>Its agents are still in the sidebar.</p>
+            </div>
+          )
         ) : conversation ? (
           <PreviewContext.Provider value={openPreview}>
             <div className="conversation-columns">
@@ -1497,10 +1571,17 @@ function App() {
           <div className="empty">
             <Users size={32} />
             <h2>Your workspace is ready</h2>
-            <p>Add an employee to begin.</p>
-            <button className="primary" onClick={() => setModal('employee')}>
-              Add employee
-            </button>
+            <p>Start a project for a team, or add a single employee.</p>
+            <div className="ui-actions empty-actions">
+              {isOwner && (
+                <button className="primary" onClick={() => setModal('project')}>
+                  Start a project
+                </button>
+              )}
+              <button className="secondary" onClick={() => setModal('employee')}>
+                Add employee
+              </button>
+            </div>
           </div>
         )}
       </main>
@@ -1534,8 +1615,24 @@ function App() {
           />
         </Modal>
       )}
+      {modal === 'project' && (
+        <NewProject
+          providers={providers}
+          employees={workspace.employees}
+          projects={projects}
+          onClose={() => setModal('')}
+          onCreated={async ({ project, open }) => {
+            await refresh();
+            setModal('');
+            setProjectAdding(0);
+            if (open) choose(open);
+            else openProject(project.id);
+          }}
+        />
+      )}
       {modal === 'employee' && (
         <AddEmployee
+          project={projects.find((p) => p.id === addTo)}
           providers={providers}
           onClose={() => setModal('')}
           onCreated={async (id: string) => {
@@ -1658,8 +1755,13 @@ function Login({ onDone, error }: { onDone: () => Promise<any>; error: string })
     </main>
   );
 }
-const ONBOARDING_DRAFT = 'abralo.onboarding.draft';
-/** Setup: your name, your first employee, then the agent account it runs on. */
+const ONBOARDING_DRAFT = 'abralo.onboarding.v2';
+type SetupStep = 'name' | 'start' | 'connect';
+/**
+ * Setup asks only what it must: your name, then one screen offering both a project
+ * (a small team for its folder) and everyday helpers. Pick either, or both.
+ * Signing in is a step only when no agent account on this computer is connected yet.
+ */
 function Onboarding({
   providers,
   refreshProviders,
@@ -1678,12 +1780,13 @@ function Onboarding({
       return {};
     }
   });
-  const [step, setStep] = useState<number>(draft.step ?? 0),
-    [templateId, setTemplateId] = useState<string>(draft.templateId ?? ''),
-    [name, setName] = useState<string>(draft.name ?? ''),
-    [role, setRole] = useState<string>(draft.role ?? ''),
-    [harness, setHarness] = useState<string>(draft.harness ?? 'codex'),
-    [model, setModel] = useState<string>(draft.model ?? ''),
+  const [step, setStep] = useState<SetupStep>(draft.step ?? 'name'),
+    [source, setSource] = useState<Source | null>(draft.source ?? null),
+    [projectName, setProjectName] = useState<string>(draft.projectName ?? ''),
+    [named, setNamed] = useState<boolean>(draft.named ?? false),
+    [roles, setRoles] = useState<{ id: string; on: boolean }[]>(draft.roles ?? []),
+    [helpers, setHelpers] = useState<string[]>(draft.helpers ?? []),
+    [harness, setHarness] = useState<string>(draft.harness ?? ''),
     [userName, setUserName] = useState<string>(
       draft.userName ?? (initialUserName && initialUserName !== 'You' ? initialUserName : ''),
     ),
@@ -1692,81 +1795,120 @@ function Onboarding({
     try {
       sessionStorage.setItem(
         ONBOARDING_DRAFT,
-        JSON.stringify({ step, templateId, name, role, harness, model, userName }),
+        JSON.stringify({ step, source, projectName, named, roles, helpers, harness, userName }),
       );
     } catch {
       /* storage unavailable: setup still works, it just won't survive a reload */
     }
-  }, [step, templateId, name, role, harness, model, userName]);
-  const provider = providers.find((p: ProviderInfo) => p.harness === harness);
-  const template = agentTemplates.find((t) => t.id === templateId);
-  const employeeName = name.trim() || 'your employee';
+  }, [step, source, projectName, named, roles, helpers, harness, userName]);
+  // Find out early whether an agent account is already signed in, so setup can skip that step.
+  useEffect(() => {
+    void refreshProviders().catch(() => {});
+  }, []);
+  const { suggestion, error: suggestError } = useSuggestion(source);
+  // After a reload the saved team choice stands; a newly chosen folder gets fresh suggestions.
+  const keepSavedRoles = useRef(!!draft.roles?.length);
+  useEffect(() => {
+    if (!suggestion) return;
+    if (!named && suggestion.name) setProjectName(suggestion.name);
+    if (keepSavedRoles.current) keepSavedRoles.current = false;
+    else setRoles(suggestion.roles);
+  }, [suggestion]);
+  const connectedHarness = providers.find((p: ProviderInfo) => p.authenticated)?.harness;
+  const chosenHarness = harness || startingHarness(providers);
+  const provider = providers.find((p: ProviderInfo) => p.harness === chosenHarness);
+  const needsSignIn = !connectedHarness;
+  const chosenHelpers = agentTemplates.filter((t) => helpers.includes(t.id));
+  // Both are offered at once: a project, everyday helpers, or both. Neither is required alone.
+  const projectReady = !!source && !!suggestion && !!projectName.trim() && roles.some((r) => r.on);
+  const projectStarted = !!source;
+  const ready = (projectStarted ? projectReady : true) && (projectReady || chosenHelpers.length > 0);
+  const totalSteps = needsSignIn || step === 'connect' ? 3 : 2;
+  const stepNumber = step === 'name' ? 1 : step === 'start' ? 2 : 3;
+  const startLabel = projectReady
+    ? `Start ${projectName.trim()}`
+    : chosenHelpers.length === 1
+      ? `Start with ${chosenHelpers[0].name}`
+      : 'Start';
+
   async function start() {
     setBusy(true);
     try {
-      const employee = await api('/onboarding', {
+      const harnessToUse = connectedHarness && !harness ? startingHarness(providers) : chosenHarness;
+      const first = await api('/onboarding', {
         userName,
-        employee: {
-          name: name.trim(),
-          role: role.trim(),
-          // A template's instructions apply only while its role is unchanged.
-          instructions: template && role.trim() === template.role ? template.instructions : '',
-          harness,
-          model,
-        },
+        ...(projectReady
+          ? {
+              project: {
+                name: projectName.trim(),
+                source,
+                roles: roles.filter((r) => r.on).map((r) => r.id),
+                harness: harnessToUse,
+              },
+            }
+          : {}),
+        employees: chosenHelpers.map((t) => ({
+          name: t.name,
+          role: t.role,
+          instructions: t.instructions,
+          harness: harnessToUse,
+        })),
       });
-      // A ready-made employee's suggested request waits in the composer; nothing is sent.
-      if (template)
-        await api(
-          `/conversations/${employee.dmId}/draft`,
-          { text: template.starter, attachments: [] },
-          'PUT',
-        ).catch(() => {});
+      // Each first request waits in its composer, ready to send or change. Nothing is sent.
+      const drafts: [string, string][] = [];
+      if (projectReady && first.dmId) drafts.push([first.dmId, starterFor(suggestion?.kind ?? 'idea')]);
+      for (const helper of first.helpers ?? []) {
+        const template = chosenHelpers.find((t) => t.name === helper.name);
+        if (template) drafts.push([helper.dmId, template.starter]);
+      }
+      await Promise.all(
+        drafts.map(([dmId, text]) =>
+          api(`/conversations/${dmId}/draft`, { text, attachments: [] }, 'PUT').catch(() => {}),
+        ),
+      );
       sessionStorage.removeItem(ONBOARDING_DRAFT);
-      await onDone(employee.dmId);
+      await onDone(first.dmId);
     } catch (e: any) {
       fail(e.message);
     } finally {
       setBusy(false);
     }
   }
+  const heading =
+    step === 'name'
+      ? 'What should I call you?'
+      : step === 'start'
+        ? 'Set up your first team.'
+        : 'Connect your agent account.';
+  const lede =
+    step === 'name'
+      ? 'Abralo is a team of AI agents that work for you on this computer.'
+      : step === 'start'
+        ? 'Point it at your work, add everyday help, or both. You can add more any time.'
+        : 'Agents use your existing account, so your provider’s usage limits apply. This is the only time you’ll need to do this.';
   return (
-    <main className={`onboarding step-${step}`}>
+    <main className={`onboarding setup-${step} ${step === 'name' ? 'step-0' : step === 'start' ? 'step-2' : 'step-1'}`}>
       <header>
         <span className="brand-mark">▦</span>
-        <span>Workspace</span>
-        <span className="quiet">{step + 1} / 3</span>
+        <span>Abralo</span>
+        {/* Shown once Abralo knows whether a sign-in step is needed, so it never jumps. */}
+        <span className="quiet" aria-hidden={!providers.length || undefined}>
+          {providers.length ? `${stepNumber} / ${totalSteps}` : ''}
+        </span>
       </header>
       <div className="onboarding-body">
         <div className="setup-copy">
-          <div className="eyebrow">{step === 0 ? 'A PLACE TO BEGIN' : 'YOUR FIRST EMPLOYEE'}</div>
-          <div className="onboarding-signature" aria-hidden="true">
-            <WorkspaceMark size={40} name="Welcome" />
-            <span />
-            <Avatar id={name.trim() || 'Welcome'} name={name.trim() || 'Welcome'} size={40} />
-          </div>
-          <h1>
-            {step === 0
-              ? 'What should I call you?'
-              : step === 1
-                ? 'Create your first employee.'
-                : `Connect ${employeeName}.`}
-          </h1>
-          <p>
-            {step === 0
-              ? 'Abralo is a team of AI employees that work for you on this computer.'
-              : step === 1
-                ? 'Pick a ready-made employee or describe your own. You can add more later.'
-                : 'Use your existing agent account. Your provider’s usage limits apply.'}
-          </p>
+          <div className="eyebrow">{step === 'name' ? 'A PLACE TO BEGIN' : step === 'start' ? 'YOUR FIRST TEAM' : 'ONE LAST THING'}</div>
+          <h1>{heading}</h1>
+          <p>{lede}</p>
           {error && <p className="error">{error}</p>}
-          {step === 0 ? (
+          {step === 'name' ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!userName.trim()) return;
                 setUserName(userName.trim());
-                setStep(1);
+                setStep('start');
               }}
             >
               <label>
@@ -1785,62 +1927,84 @@ function Onboarding({
               <button className="primary">
                 Continue <ArrowUp size={16} className="right-arrow" />
               </button>
-              <p className="aside-note">Your employees will use this name when they talk to you.</p>
+              <p className="aside-note">Your agents will use this name when they talk to you.</p>
             </form>
-          ) : step === 1 ? (
+          ) : step === 'start' ? (
             <form
+              className="setup-start ui-stack"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!name.trim()) return;
-                setName(name.trim());
-                setStep(2);
+                if (!ready || busy) return;
+                if (needsSignIn) setStep('connect');
+                else void start();
               }}
             >
-              <fieldset className="template-grid" aria-label="Ready-made employees">
-                {agentTemplates.map((t) => (
-                  <button
-                    type="button"
-                    key={t.id}
-                    aria-pressed={templateId === t.id}
-                    onClick={() => {
-                      const picked = templateId === t.id ? null : t;
-                      setTemplateId(picked?.id ?? '');
-                      setName(picked?.name ?? '');
-                      setRole(picked?.role ?? '');
-                    }}
-                  >
-                    <strong>{t.name}</strong>
-                    <small>{t.summary}</small>
-                  </button>
-                ))}
-              </fieldset>
-              <label>
-                Name
-                <input
-                  autoFocus
-                  placeholder="Ada"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                  pattern=".*\S.*"
-                  maxLength={80}
-                />
-              </label>
-              <label>
-                What should they help with?
-                <input
-                  placeholder="e.g. Research, writing, keeping on top of email"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  maxLength={4000}
-                />
-              </label>
+              <section className="setup-section ui-stack" aria-labelledby="setup-project">
+                <div className="setup-section-head">
+                  <ProjectGlyph seed={1} size={18} className="setup-section-mark" />
+                  <h2 id="setup-project">A project</h2>
+                  <span className="caption">A small team shares its folder</span>
+                </div>
+                <SourcePicker source={source} onSource={setSource} fail={fail} compact suggestion={suggestion} />
+                {suggestError && <p className="error">{suggestError}</p>}
+                {source && (source.type !== 'repo' || source.name) && (
+                  <div className="setup-detail ui-stack">
+                    <label className="ui-field">
+                      Project name
+                      <input
+                        value={projectName}
+                        maxLength={60}
+                        placeholder={source.type === 'none' ? 'What are you making?' : ''}
+                        onChange={(e) => {
+                          setProjectName(e.target.value);
+                          setNamed(true);
+                        }}
+                      />
+                    </label>
+                    {suggestion && (
+                      <div className="ui-field">
+                        <span>Team</span>
+                        <TeamPicker name={projectName} roles={roles} onRoles={setRoles} />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+              <section className="setup-section ui-stack" aria-labelledby="setup-helpers">
+                <div className="setup-section-head">
+                  <Avatar id="Everyday help" name="Everyday help" size={18} />
+                  <h2 id="setup-helpers">Everyday help</h2>
+                  <span className="caption">Pick any that would help</span>
+                </div>
+                <fieldset className="template-grid" aria-label="Ready-made agents">
+                  {agentTemplates.map((t) => (
+                    <button
+                      type="button"
+                      key={t.id}
+                      aria-pressed={helpers.includes(t.id)}
+                      onClick={() =>
+                        setHelpers(helpers.includes(t.id) ? helpers.filter((id) => id !== t.id) : [...helpers, t.id])
+                      }
+                    >
+                      <strong>{t.name}</strong>
+                      <small>{t.summary}</small>
+                    </button>
+                  ))}
+                </fieldset>
+              </section>
               <div className="form-actions">
-                <button type="button" className="quiet-button" onClick={() => setStep(0)}>
+                <button type="button" className="quiet-button" onClick={() => setStep('name')}>
                   Back
                 </button>
-                <button className="primary">Continue</button>
+                <button className="primary" disabled={!ready || busy}>
+                  {busy ? 'Starting…' : needsSignIn ? 'Continue' : startLabel}
+                </button>
               </div>
+              {!needsSignIn && ready && (
+                <p className="aside-note">
+                  Uses {names[chosenHarness]}, already signed in on this computer.
+                </p>
+              )}
             </form>
           ) : (
             <>
@@ -1848,11 +2012,10 @@ function Onboarding({
                 {['codex', 'claude', 'opencode'].map((p) => (
                   <button
                     key={p}
-                    className={`provider-option ${harness === p ? 'active' : ''}`}
+                    className={`provider-option ${chosenHarness === p ? 'active' : ''}`}
                     onClick={() => {
                       setHarness(p);
                       void refreshProviders(p);
-                      setModel('');
                     }}
                   >
                     <span className="provider-monogram">
@@ -1864,19 +2027,19 @@ function Onboarding({
                         {p === 'opencode' ? 'Choose provider' : 'Native account sign-in'}
                       </small>
                     </span>
-                    {harness === p && <Check size={17} />}
+                    {chosenHarness === p && <Check size={17} />}
                   </button>
                 ))}
               </div>
               <p className="connection-status">
                 <span className={provider?.authenticated ? 'status-dot' : 'status-dot neutral'} />
-                {provider?.detail || 'Checking this host…'}
+                {provider?.detail || 'Checking this computer…'}
               </p>
-              {(!provider?.authenticated || harness === 'opencode') && (
-                // Share onboarding's provider status, so finishing sign-in unlocks Start.
+              {(!provider?.authenticated || chosenHarness === 'opencode') && (
+                // Share setup's provider status, so finishing sign-in unlocks Start.
                 <ProviderLogin
-                  key={harness}
-                  harness={harness}
+                  key={chosenHarness}
+                  harness={chosenHarness}
                   fail={fail}
                   provider={provider}
                   checking={checking}
@@ -1894,7 +2057,7 @@ function Onboarding({
                   setChecking(true);
                   setChecked(false);
                   try {
-                    await refreshProviders(harness);
+                    await refreshProviders(chosenHarness);
                     // The check reached Abralo, so an earlier "cannot reach" error no longer applies.
                     fail('');
                     setChecked(true);
@@ -1916,15 +2079,15 @@ function Onboarding({
                 </p>
               )}
               <div className="form-actions">
-                <button className="quiet-button" onClick={() => setStep(1)}>
+                <button className="quiet-button" onClick={() => setStep('start')}>
                   Back
                 </button>
                 <button
                   className="primary"
                   disabled={!provider?.authenticated || busy}
-                  onClick={start}
+                  onClick={() => void start()}
                 >
-                  {busy ? 'Starting…' : `Start with ${employeeName}`}
+                  {busy ? 'Starting…' : startLabel}
                 </button>
               </div>
             </>
@@ -2168,6 +2331,10 @@ function Chat({
     () => placeConnectionActions(connectionActions, messages),
     [connectionActions, messages],
   );
+  const { inlineConnections, pinnedConnections } = useMemo(
+    () => placeConnectionRequests(connections, messages),
+    [connections, messages],
+  );
   const updateAction = (actionId: string, change: any) =>
     setConnectionActions((items) =>
       items.map((item) => (item.actionId === actionId ? { ...item, ...change } : item)),
@@ -2272,6 +2439,7 @@ function Chat({
   const {
     handleScroll: handleConversationScroll,
     atLatest,
+    away,
     jumpToLatest,
   } = useFollowConversation(scroll, following, id);
   const showLatest = () => {
@@ -2279,6 +2447,19 @@ function Chat({
     jumpToLatest();
   };
   const latestReadSequence = messages.at(-1)?.seq;
+  const jumpShown = historyBefore !== null || away;
+  const touchJumped = useRef(-Infinity);
+  // The latest message when you scrolled away, so the button can show a dot once something new arrives below.
+  const [leftAtSequence, setLeftAtSequence] = useState<number | undefined>();
+  useEffect(() => {
+    setLeftAtSequence(jumpShown ? latestReadSequence : undefined);
+  }, [jumpShown, id]);
+  const newBelow =
+    jumpShown &&
+    historyBefore === null &&
+    leftAtSequence !== undefined &&
+    latestReadSequence !== undefined &&
+    latestReadSequence > leftAtSequence;
   useEffect(() => {
     const markVisibleRead = () => {
       if (
@@ -2509,9 +2690,19 @@ function Chat({
           )}
         </div>
         {!history.data && historyStatus === 'loading' && showLoading && (
-          <div className="history-load-state" role="status" aria-live="polite">
-            <span className="toolchain-mark" aria-hidden="true" />
-            <p>Restoring your conversation…</p>
+          // An outline of messages, not a loading message: the conversation is
+          // already here, its words are a moment away.
+          <div className="history-skeleton" role="status" aria-label="Loading messages">
+            {[68, 92, 44, 80].map((width, index) => (
+              <div className="history-skeleton-row" key={index} aria-hidden="true">
+                <span className="history-skeleton-avatar" />
+                <span className="history-skeleton-lines">
+                  <span style={{ width: '18%' }} />
+                  <span style={{ width: width + '%' }} />
+                  {index % 2 === 1 && <span style={{ width: width / 2 + '%' }} />}
+                </span>
+              </div>
+            ))}
           </div>
         )}
         {!history.data && historyStatus === 'error' && (
@@ -2593,9 +2784,12 @@ function Chat({
                   people={messagePeople}
                   onOpenConversation={onOpenConversation}
                 />
-                {inlineActions.has(m.id) && (
+                {(inlineActions.has(m.id) || inlineConnections.has(m.id)) && (
                   <div className="conversation-actions inline-actions">
-                    {renderPlacedActions(inlineActions.get(m.id)!, m.id)}
+                    {inlineActions.has(m.id) && renderPlacedActions(inlineActions.get(m.id)!, m.id)}
+                    {inlineConnections.get(m.id)?.map((c) => (
+                      <ConnectionRow key={c.id} connection={c} fail={fail} />
+                    ))}
                   </div>
                 )}
               </div>
@@ -2619,20 +2813,37 @@ function Chat({
             <Decision key={d.id} decision={d} fail={fail} />
           ))}
           {renderPlacedActions(pinnedActions, 'pinned')}
-          {connections.map((c) => (
+          {pinnedConnections.map((c) => (
             <ConnectionRow key={c.id} connection={c} fail={fail} />
           ))}
         </div>
         <div ref={end} />
       </div>
-      {(historyBefore !== null || !atLatest) && (
-        <div className="jump-to-latest">
-          <button className="quiet-button" onClick={showLatest}>
-            <ChevronDown size={16} aria-hidden="true" />
-            Jump to latest
-          </button>
-        </div>
-      )}
+      {/* Always rendered, so it can fade in and out; hidden, it can't be seen, focused or clicked. */}
+      <div className="jump-to-latest" data-shown={jumpShown || undefined}>
+        <button
+          type="button"
+          className="jump-to-latest-button"
+          aria-label="Jump to latest"
+          title={newBelow ? 'New messages below' : 'Jump to latest'}
+          tabIndex={jumpShown ? undefined : -1}
+          // A tap while the conversation is still coasting from a flick stops the
+          // scroll, and the browser drops its click, so the first tap did nothing.
+          // Touch acts when the finger lifts; mouse and keyboard use the click.
+          onPointerUp={(event) => {
+            if (event.pointerType === 'mouse') return;
+            touchJumped.current = event.timeStamp;
+            showLatest();
+          }}
+          onClick={(event) => {
+            if (event.timeStamp - touchJumped.current < 800) return;
+            showLatest();
+          }}
+        >
+          <ArrowDown size={18} strokeWidth={2} aria-hidden="true" />
+          {newBelow && <span className="jump-to-latest-dot" aria-hidden="true" />}
+        </button>
+      </div>
       <div className="composer-wrap">
         <div className="composer-stage">
           {modelMenuOpen && modelQuery && (
@@ -3015,17 +3226,7 @@ function Chat({
                 )}
               </div>
               <span className="composer-spacer" />
-              {uploading ? (
-                <span className="composer-hint">Adding attachment…</span>
-              ) : (
-                active.length > 0 &&
-                employee &&
-                ['claude', 'codex'].includes(employee.harness) && (
-                  <span className="composer-hint composer-steer-hint">
-                    {employee.name} reads new messages at the next step
-                  </span>
-                )
-              )}
+              {uploading && <span className="composer-hint">Adding attachment…</span>}
               <div className="composer-runtime">
                 {employee && employee.ownerId === user.id && (
                   <PermissionMenu employee={employee} fail={fail} />
@@ -3941,7 +4142,7 @@ function DelegationField({ enabled = false }: { enabled?: boolean }) {
     </div>
   );
 }
-function AddEmployee({ providers: knownProviders, onClose, onCreated }: any) {
+function AddEmployee({ providers: knownProviders, onClose, onCreated, project }: any) {
   // Sign-in may have changed since the app loaded, for example during setup. Check again.
   const [providers, setProviders] = useState<any[]>(knownProviders || []);
   const chosen = useRef(false);
@@ -3980,14 +4181,14 @@ function AddEmployee({ providers: knownProviders, onClose, onCreated }: any) {
     if (preferred && !chosen.current) setHarness(preferred);
   }, [providers]);
   return (
-    <Modal title="Add employee" onClose={onClose} busy={creating} className="add-employee-dialog">
+    <Modal title={project ? `Add to ${project.name}` : 'Add employee'} onClose={onClose} busy={creating} className="add-employee-dialog">
       <div className="add-employee-body">
         {creationError && (
           <p role="alert" className="error creation-error">
             {creationError}
           </p>
         )}
-        <div className="segmented" hidden={creating || !!created.current}>
+        <div className="segmented" hidden={creating || !!created.current || !!project}>
           <button className={kind === 'agent' ? 'active' : ''} onClick={() => setKind('agent')}>
             Agent
           </button>
@@ -4086,6 +4287,9 @@ function AddEmployee({ providers: knownProviders, onClose, onCreated }: any) {
                     instructions: f.get('instructions'),
                     canDelegate: f.has('canDelegate'),
                   });
+                // Added from a project's +: it joins that project and shares its folder.
+                if (project)
+                  await api(`/employees/${created.current!.id}/project`, { projectId: project.id }, 'PUT');
                 setCreationStage('opening');
                 // The suggested request waits in the composer; nothing is sent.
                 if (template)
@@ -4917,6 +5121,28 @@ function placeConnectionActions(actions: any[], messages: Message[]) {
     else if (pinned || !action.createdAt || !messages.length) pinnedActions.push(action);
   }
   return { inlineActions, pinnedActions };
+}
+// Connection requests follow the same rule: one still waiting for an answer stays above
+// the composer; a declined one settles after the last message sent before it was declined.
+function placeConnectionRequests(connections: any[], messages: Message[]) {
+  const inlineConnections = new Map<string, any[]>();
+  const pinnedConnections: any[] = [];
+  for (const c of connections) {
+    const at = c.data?.declined?.at;
+    if (!at) {
+      pinnedConnections.push(c);
+      continue;
+    }
+    let anchor: Message | undefined;
+    for (const m of messages) {
+      if (m.createdAt > at) break;
+      anchor = m;
+    }
+    if (anchor) inlineConnections.set(anchor.id, [...(inlineConnections.get(anchor.id) || []), c]);
+    // Declined before the loaded history begins: it belongs to an earlier page.
+    else if (!messages.length) pinnedConnections.push(c);
+  }
+  return { inlineConnections, pinnedConnections };
 }
 function ConnectionAction({ action, onDismiss, onReceipt }: any) {
   const [receipt, setReceipt] = useState(action);

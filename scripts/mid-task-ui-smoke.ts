@@ -45,7 +45,7 @@ const box = page.getByRole('textbox', { name: 'Message', exact: true });
 await box.fill('Can you measure both correlations on the live data?');
 await page.getByRole('button', { name: 'Send message', exact: true }).click();
 await page.getByText('checking alternatives', { exact: false }).waitFor();
-await expect(page.locator('.composer-steer-hint')).toHaveText('Running Engineer reads new messages at the next step');
+await expect(page.getByText('reads new messages at the next step')).toHaveCount(0);
 await box.fill('You can reconnect to Railway');
 await page.getByRole('button', { name: 'Send message', exact: true }).click();
 await expect.poll(() => store.one("SELECT COUNT(*) n FROM messages WHERE author_id=? AND text=''", agent.id).n).toBe(1);

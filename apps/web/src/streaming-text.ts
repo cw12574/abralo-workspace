@@ -6,7 +6,8 @@ import {
   revealEnd,
 } from './streaming-text-pacer';
 
-export const REVEAL_FADE = 160;
+/** Each newly shown word fades in over this long, overlapping the next few. */
+export const REVEAL_FADE = 420;
 
 type Reveal = { start: number; end: number; at: number };
 const NO_REVEALS: Reveal[] = [];
@@ -21,6 +22,9 @@ export function useStreamingText(text: string, streaming: boolean) {
   latest.current = { text, streaming };
   const current = useRef(frame);
   const wake = useRef(() => {});
+  // Set while this reply is being written, and until its last words have faded in.
+  const animating = useRef(streaming);
+  if (streaming) animating.current = true;
 
   useEffect(() => {
     if (!streaming) return;
@@ -32,6 +36,7 @@ export function useStreamingText(text: string, streaming: boolean) {
   }, [streaming]);
 
   useEffect(() => {
+    pacer.current.finish(!streaming);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = () => {
       clearTimeout(timer);
@@ -41,12 +46,13 @@ export function useStreamingText(text: string, streaming: boolean) {
       const time = performance.now();
       let next = previous;
       if (
-        !target.streaming ||
+        !animating.current ||
         reduced ||
         document.hidden ||
         !target.text.startsWith(previous.text)
       ) {
         pacer.current.reset(target.text.length);
+        animating.current = target.streaming && !reduced;
         next = { text: target.text, reveals: NO_REVEALS };
       } else {
         pacer.current.receive(target.text.length, time);
@@ -67,12 +73,10 @@ export function useStreamingText(text: string, streaming: boolean) {
         current.current = next;
         setFrame(next);
       }
-      if (
-        target.streaming &&
-        !reduced &&
-        !document.hidden &&
-        (next.text !== target.text || next.reveals.length)
-      )
+      const moving = next.text !== target.text || next.reveals.length > 0;
+      // A finished reply stops once its last words have faded in.
+      if (!target.streaming && !moving) animating.current = false;
+      if (animating.current && !reduced && !document.hidden && moving)
         timer = setTimeout(tick, REVEAL_INTERVAL);
     };
     wake.current = () => {
@@ -92,8 +96,10 @@ export function useStreamingText(text: string, streaming: boolean) {
     if (text !== current.current.text) wake.current();
   }, [text]);
 
-  // Completion, corrections and reduced motion must never wait for a timer.
-  if (!streaming || reduced || !text.startsWith(frame.text)) return { text, reveals: NO_REVEALS };
+  // Corrections, history and reduced motion never wait for a timer. A reply that
+  // has just finished glides through its last words instead of jumping to the end.
+  if (!animating.current || reduced || !text.startsWith(frame.text))
+    return { text, reveals: NO_REVEALS };
   return frame;
 }
 

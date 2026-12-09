@@ -1,3 +1,20 @@
+# Abralo 1.0.3
+
+## New
+- **Projects.** Start a project from a folder or a GitHub repository, and Abralo suggests a small team for it. The project's agents share its folder and notes, and appear together in the sidebar under the project.
+- **Drag employees into projects.** Drag an employee onto a project in the sidebar to move them in, from one project to another, or onto Employees to take them out. "Move to…" in an employee's menu does the same.
+- **Adding employees is quick again.** The "+" next to Employees is always visible. A project's "+" adds an employee straight to that project.
+- **One-screen setup.** New workspaces see a project and everyday helpers offered together on a single screen.
+
+Existing employees aren't moved into any project when you upgrade. They stay under Employees until you move them.
+
+## Fixed
+- **Faster, steadier start after you sign in.** Abralo unlocks its saved keys once instead of several times, sets up phone and friend links after it is already open, and never runs two copies at once. The launcher waits for a slow start instead of reporting that Abralo could not open.
+- **An agent that never starts no longer looks busy for ever.** After 3 minutes with no sign of life, the task stops with a note, and messages you sent meanwhile go out. A task Abralo has lost track of is released within a minute. Stop always ends a task, even if the agent doesn't respond.
+- **Jump to latest** has a new design and responds to the first tap on phones.
+- A declined connection request stays where it happened in the conversation instead of following you above the message box.
+- Long conversations open faster, and more of them are kept ready on your device.
+
 # Abralo 1.0.2
 
 ## Simpler

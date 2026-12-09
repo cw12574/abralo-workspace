@@ -119,7 +119,15 @@ export class WorkspaceAccess {
   async grantRepo(employeeId: string, ownerId: string, name: string) {
     const repo = parseRepo(name);
     if (!repo) throw new ApiError(400, 'Enter a repository as owner/name.');
-    const directory = this.cloneFolder(employeeId, repo.key);
+    const directory = await this.cloneInto(repo, this.cloneFolder(employeeId, repo.key));
+    return this.save(employeeId, ownerId, 'github_repo', repo.key, repo.name, directory);
+  }
+  /**
+   * Copies a repository into a folder, once; later calls reuse the copy. A shallow
+   * copy is enough for an agent's scratch folder; a project's folder is a person's
+   * real checkout, so it gets the whole history (file contents still arrive on demand).
+   */
+  async cloneInto(repo: NonNullable<ReturnType<typeof parseRepo>>, directory: string, { full = false } = {}) {
     if (!existsSync(join(directory, '.git'))) {
       const url = await this.reach(repo);
       ensureDirectory(dirname(directory));
@@ -127,7 +135,7 @@ export class WorkspaceAccess {
       try {
         // Long paths otherwise stop a Windows checkout part-way.
         await this.git(
-          ['-c', 'core.longpaths=true', 'clone', '--filter=blob:none', '--depth', '1', '-c', 'core.longpaths=true', '--', url, temporary],
+          ['-c', 'core.longpaths=true', 'clone', '--filter=blob:none', ...(full ? [] : ['--depth', '1']), '-c', 'core.longpaths=true', '--', url, temporary],
           180000,
         );
         if (dirname(realpathSync(temporary)) !== realpathSync(dirname(directory)))
@@ -139,7 +147,7 @@ export class WorkspaceAccess {
         throw new ApiError(502, `Could not copy ${repo.name}: ${detail?.slice(0, 240)}`);
       }
     }
-    return this.save(employeeId, ownerId, 'github_repo', repo.key, repo.name, directory);
+    return directory;
   }
   async grantFolder(employeeId: string, ownerId: string, input: string) {
     const folder = parseFolder(input);

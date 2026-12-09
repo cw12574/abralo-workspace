@@ -128,7 +128,7 @@ try {
     samples.some((sample) => sample.spans > 0),
     JSON.stringify(samples),
   ).toBe(true);
-  expect(Math.max(...samples.map((sample) => sample.spans))).toBeLessThan(12);
+  expect(Math.max(...samples.map((sample) => sample.spans))).toBeLessThan(20);
   await expect(prose.locator('strong')).toHaveText('Existing text stays still.');
 
   // One provider burst is spread across multiple frames, with no long backlog.
@@ -151,8 +151,58 @@ try {
   );
   expect(distinct.length).toBeGreaterThanOrEqual(2);
   expect(distinct[0].text.length - beforeBurst).toBeLessThan(burst.length);
-  expect(distinct.at(-1)!.at - distinct[0].at).toBeLessThan(500);
-  expect(Math.max(...burstSamples.map((sample) => sample.spans))).toBeLessThan(12);
+  // A burst unrolls over well under a second: gentle, never a long backlog.
+  expect(distinct.at(-1)!.at - distinct[0].at).toBeLessThan(900);
+  expect(Math.max(...burstSamples.map((sample) => sample.spans))).toBeLessThan(20);
+
+  // A model writing in bursts (a few words, then a pause) reads as one steady flow:
+  // the visible text keeps growing every few frames and never lurches ahead.
+  // tsx names inner functions with a helper the page doesn't have.
+  await page.evaluate('window.__name = (fn) => fn');
+  const rhythm = await page.evaluate(
+    async ({ base, conversationId, id }) => {
+      const prose = () => document.querySelector('.prose-streaming')!;
+      const sample: { at: number; length: number }[] = [];
+      let sampling = true;
+      const frame = () => {
+        sample.push({ at: performance.now(), length: prose().textContent!.length });
+        if (sampling) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+      const words = 'Steady words keep arriving in small uneven groups while the model thinks between them, '.repeat(6).split(' ');
+      let text = base;
+      for (let i = 0; i < words.length; ) {
+        const group = 3 + (i % 5);
+        text += ' ' + words.slice(i, i + group).join(' ');
+        i += group;
+        window.dispatchEvent(new CustomEvent('workspace-event', { detail: { conversationId, type: 'message.updated', payload: { id, text } } }));
+        await new Promise((r) => setTimeout(r, 180 + ((i * 37) % 240)));
+      }
+      const sent = performance.now();
+      await new Promise((r) => setTimeout(r, 1500));
+      sampling = false;
+      const streaming = sample.filter((s) => s.at > sample[0].at + 600 && s.at < sent);
+      let stall = 0,
+        longest = 0,
+        jump = 0;
+      for (let i = 1; i < streaming.length; i++) {
+        const grew = streaming[i].length - streaming[i - 1].length;
+        jump = Math.max(jump, grew);
+        stall = grew > 0 ? 0 : stall + (streaming[i].at - streaming[i - 1].at);
+        longest = Math.max(longest, stall);
+      }
+      return { text, longestStallMs: Math.round(longest), largestStepChars: jump, frames: streaming.length };
+    },
+    { base: text, conversationId: agent.dmId, id: reply.id },
+  );
+  text = rhythm.text;
+  store.run('UPDATE messages SET text=? WHERE id=?', text, reply.id);
+  // The previous pacing paused for 270-320 ms here and stepped up to about 20
+  // characters at a time; a pause under 200 ms only happens when the model
+  // itself stops for over 0.4 seconds.
+  expect(rhythm.longestStallMs, JSON.stringify(rhythm)).toBeLessThan(200);
+  expect(rhythm.largestStepChars, JSON.stringify(rhythm)).toBeLessThan(12);
+  await expect(prose.locator('.text-reveal')).toHaveCount(0);
 
   // A timer must not keep firing when there is no text/fade left to reveal.
   await page.evaluate(() => {
@@ -301,15 +351,16 @@ try {
     const w = window as any;
     w.pacingObserver.disconnect();
     const samples = w.revealSamples as { text: string; at: number }[];
+    const shown = samples.filter((sample, index) => !index || sample.text !== samples[index - 1].text);
     return {
       incomingUpdates: 40,
-      displayedUpdates: samples.filter(
-        (sample, index) => !index || sample.text !== samples[index - 1].text,
-      ).length,
+      displayedUpdates: shown.length,
+      // Drawn at a steady cadence, never once per network update.
+      displayedPerSecond: Math.round((shown.length / Math.max(1, shown.at(-1)!.at - shown[0].at)) * 1000),
       maxLongTaskMs: Math.round(Math.max(0, ...w.pacingLongTasks)),
     };
   });
-  expect(pacingMetrics.displayedUpdates).toBeLessThan(30);
+  expect(pacingMetrics.displayedPerSecond).toBeLessThanOrEqual(32);
   expect(pacingMetrics.maxLongTaskMs).toBeLessThan(250);
   await composer.fill('');
   await run('completed');
@@ -319,6 +370,7 @@ try {
     JSON.stringify({
       status: 'passed',
       performance: pacingMetrics,
+      rhythm: { longestStallMs: rhythm.longestStallMs, largestStepChars: rhythm.largestStepChars },
       checks: [
         'word groups and transient fades',
         'burst pacing, bounded catch-up and idle rendering',

@@ -4,6 +4,11 @@
   right: auto;
   min-width: 170px;
 }
+.employee-menu-rule {
+  margin: 4px 6px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
 .employee-menu button[aria-disabled='true'] {
   color: var(--muted);
   cursor: default;

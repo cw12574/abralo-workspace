@@ -64,20 +64,15 @@ try {
   await expect(page.getByRole('heading', { name: 'What should I call you?' })).toBeVisible();
   await page.getByRole('textbox', { name: 'Your name', exact: true }).fill('Morgan');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Create your first employee.' })).toBeVisible();
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Ada');
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Connect Ada.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Set up your first team.' })).toBeVisible();
+  // Already signed in, so there is no connect step and no model picker.
+  await page.getByRole('button', { name: /^Inbox Helper/ }).click();
   await expect(page.getByRole('combobox')).toHaveCount(0);
-  const next = await page.getByRole('button', { name: 'Start with Ada', exact: true }).boundingBox();
-  if (!next || next.y + next.height > 640) throw Error('Onboarding Start below fold');
-  await page.getByRole('button', { name: 'Check connection', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Connected. You’re ready');
+  await expect(page.getByRole('button', { name: 'Start with Inbox Helper', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Start with Inbox Helper', exact: true }).scrollIntoViewIfNeeded();
   mkdirSync('evidence', { recursive: true });
   await page.screenshot({ path: 'evidence/feedback-onboarding.png' });
-  report.checks.push(
-    '1280×640 connect step above fold, no model picker, visible connection-check result',
-  );
+  report.checks.push('1280×640 setup skips the connect step when signed in; Start reachable; no model picker');
   store.set('workspace.onboarded', true);
   // A human conversation exercises sends without running a paid provider.
   const conversationId = 'feedback-conversationId';

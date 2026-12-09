@@ -32,3 +32,11 @@ it('chooses the nearest slot with unequal row heights and out-of-bounds pointers
   expect(closestEmployeeSlot(centres, 88)).toBe(2);
   expect(closestEmployeeSlot(centres, 1000)).toBe(3);
 });
+
+it('puts a reordered project group back in its own slots', async () => {
+  const { mergeEmployeeOrder } = await import('../apps/web/src/employee-order');
+  // a and c are one project's agents; b and d stay where they were.
+  expect(mergeEmployeeOrder(['a', 'b', 'c', 'd'], ['c', 'a'])).toEqual(['c', 'b', 'a', 'd']);
+  expect(mergeEmployeeOrder(['a', 'b'], ['a', 'new'])).toEqual(['a', 'b', 'new']);
+  expect(mergeEmployeeOrder(null, ['x'])).toEqual(['x']);
+});

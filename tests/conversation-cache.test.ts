@@ -284,8 +284,8 @@ describe('recent conversation cache', () => {
     const fetcher = vi.fn().mockResolvedValue(data('x'.repeat(2000)));
     const cache = new ConversationCache(fetcher);
     for (let i = 0; i < 100; i++) await cache.load({ id: String(i) });
-    expect(cache.stats().views).toBe(8);
-    expect(cache.stats().bytes).toBeLessThan(16 * 1024 * 1024);
+    expect(cache.stats().views).toBe(40);
+    expect(cache.stats().bytes).toBeLessThan(48 * 1024 * 1024);
     const wait = deferred<HistoryData>();
     const stalled = vi.fn().mockReturnValue(wait.promise);
     const small = new ConversationCache(stalled, 1);
@@ -327,6 +327,43 @@ describe('recent conversation cache', () => {
     await vi.advanceTimersByTimeAsync(81);
     expect(cache.read(view).data?.messages[0].text).toBe('Reconnected');
     leave();
+    cache.clear();
+  });
+  it('warms every conversation one at a time, then keeps it current without another fetch', async () => {
+    const waits = new Map<string, ReturnType<typeof deferred<HistoryData>>>();
+    const fetcher = vi.fn((url: string) => {
+      const id = url.split('/')[2];
+      const wait = deferred<HistoryData>();
+      waits.set(id, wait);
+      return wait.promise;
+    });
+    const cache = new ConversationCache(fetcher);
+    cache.setScope('s', ['a', 'b']);
+    cache.warm([view, { id: 'b' }, { id: 'revoked' }]);
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    waits.get('a')!.resolve(data());
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    expect(fetcher.mock.calls[1][0]).toContain('/conversations/b/');
+    waits.get('b')!.resolve(data('Other'));
+    await vi.waitFor(() => expect(cache.read({ id: 'b' }).status).toBe('ready'));
+    // A live reply lands in the warmed copy, so opening it needs no request.
+    cache.event(delta(5, ' again'));
+    expect(cache.read(view).data?.messages[0].text).toBe('Hello again');
+    cache.warm([view, { id: 'b' }]);
+    await cache.load(view);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    cache.clear();
+  });
+  it('drops run token accounting from live run updates', async () => {
+    const cache = new ConversationCache(vi.fn().mockResolvedValue(data()));
+    cache.setScope('s', ['a']);
+    await cache.load(view);
+    cache.event({
+      type: 'run.changed',
+      conversationId: 'a',
+      payload: { id: 'r', state: 'completed', usage: '{"tokens":1}', native_session: 'x', context_key: 'k' },
+    });
+    expect(cache.read(view).data?.runs[0]).toEqual({ id: 'r', state: 'completed' });
     cache.clear();
   });
 });

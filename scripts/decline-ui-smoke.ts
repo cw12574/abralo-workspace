@@ -47,6 +47,17 @@ await note.getByRole('button', { name: 'Undo' }).click();
 await expect(page.locator('.connection-row').getByRole('button', { name: "Don't allow Kirbah-mcp-youtube" })).toBeVisible();
 await page.locator('.connection-row').getByRole('button', { name: "Don't allow Kirbah-mcp-youtube" }).click();
 await expect(page.locator('.declined-note').filter({ hasText: "You chose not to allow Kirbah-mcp-youtube" })).toBeVisible();
+// The note stays where it happened. It doesn't follow the conversation down to the composer.
+await page.waitForTimeout(20);
+const later = store.addMessage(agent.dmId, owner.id, 'Chris', 'human', 'Never mind, carry on with the script');
+await page.reload();
+await page.getByRole('button', { name: 'YouTuber', exact: true }).click();
+const settled = page.locator(`[data-message-id="${request.id}"] .declined-note`);
+await expect(settled).toContainText('You chose not to allow Kirbah-mcp-youtube');
+await expect(page.locator('.conversation-actions:not(.inline-actions) .declined-note')).toHaveCount(0);
+const noteBox = (await settled.boundingBox())!;
+const laterBox = (await page.locator(`[data-message-id="${later.id}"]`).boundingBox())!;
+if (!(noteBox.y + noteBox.height <= laterBox.y + 1)) throw new Error('Declined note is not above the later message');
 await page.setViewportSize({ width: 390, height: 844 });
 await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
 await page.screenshot({ path: 'evidence/decline-collapsed-phone-dark.png' });

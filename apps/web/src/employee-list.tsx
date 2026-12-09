@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type PointerEvent } from 'react';
 import type { Employee } from '../../../packages/contracts/src/index';
 import { api } from './api';
-import { closestEmployeeSlot, moveEmployee, reconcileEmployeeOrder } from './employee-order';
+import { closestEmployeeSlot, mergeEmployeeOrder, moveEmployee, reconcileEmployeeOrder } from './employee-order';
 import './employee-list.css';
 
 type Gesture = {
@@ -20,16 +20,24 @@ type Gesture = {
   frame: number;
   rows: DOMRect[];
   listTop: number;
+  /** Another project's group (or the loose list) the row is held over, if any. */
+  zone: HTMLElement | null;
 };
-type Preview = { id: string; from: number; to: number; delta: number; height: number; top: number };
+type Preview = { id: string; from: number; to: number; delta: number; height: number; top: number; away: boolean };
 
 export function EmployeeList({
   employees,
   userId,
+  group = '',
+  onMoveTo,
   children,
 }: {
   employees: Employee[];
   userId: string;
+  /** The project this list shows, or '' for agents outside projects. */
+  group?: string;
+  /** Dropping a row on another group's [data-project-drop] zone moves the agent there. */
+  onMoveTo?: (id: string, projectId: string | null) => void;
   children: (employee: Employee, instructionsId: string) => ReactNode;
 }) {
   const storageKey = `employee-order:${userId}`;
@@ -90,10 +98,14 @@ export function EmployeeList({
     gesture.current = null;
     cancelAnimationFrame(g.frame);
     if (g.capture.hasPointerCapture(g.pointer)) g.capture.releasePointerCapture(g.pointer);
+    g.zone?.classList.remove('is-drop-target');
     setPreview(null);
     if (g.active) {
       suppressClickUntil.current = performance.now() + 250;
-      if (commit) save(g.id, g.to);
+      if (commit && g.zone && onMoveTo) {
+        setAnnouncement(`${people.get(g.id)?.name} moved to ${g.zone.dataset.projectName}.`);
+        onMoveTo(g.id, g.zone.dataset.projectDrop || null);
+      } else if (commit) save(g.id, g.to);
       else setAnnouncement('Move cancelled. Employee order unchanged.');
     }
   }
@@ -103,11 +115,14 @@ export function EmployeeList({
     setSaved(next);
     const position = next.indexOf(id) + 1;
     const message = `${people.get(id)?.name} moved to position ${position} of ${next.length}.`;
+    // A list may show one project's agents; the saved order covers everyone.
+    let whole = next;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
+      whole = mergeEmployeeOrder(JSON.parse(localStorage.getItem(storageKey) || '[]'), next);
+      localStorage.setItem(storageKey, JSON.stringify(whole));
     } catch {}
     setAnnouncement(message);
-    void api('/employee-order', { ids: next }, 'PUT').catch(() =>
+    void api('/employee-order', { ids: whole }, 'PUT').catch(() =>
       setAnnouncement(`${message} It could not be saved for your other devices. Try again shortly.`),
     );
   }
@@ -145,15 +160,38 @@ export function EmployeeList({
       const g = gesture.current;
       if (g) {
         cancelAnimationFrame(g.frame);
+        g.zone?.classList.remove('is-drop-target');
         gesture.current = null;
         if (g.capture.hasPointerCapture(g.pointer)) g.capture.releasePointerCapture(g.pointer);
       }
     };
   }, [storageKey, employees.map((e) => e.id).join(',')]);
 
+  /** The other group under the pointer: the first thing there that isn't the held row. */
+  function zoneAt(g: Gesture) {
+    if (!onMoveTo) return null;
+    const held = list.current?.querySelector(`[data-employee-id="${CSS.escape(g.id)}"]`);
+    const under = document.elementsFromPoint(g.x, g.y).find((el) => !held?.contains(el));
+    const zone = under?.closest<HTMLElement>('[data-project-drop]') ?? null;
+    return zone && zone.dataset.projectDrop !== group ? zone : null;
+  }
+
   function update(g: Gesture) {
     const delta = g.y - g.startY + g.nav.scrollTop - g.scroll;
     const source = g.rows[g.from];
+    const zone = zoneAt(g);
+    if (zone !== g.zone) {
+      g.zone?.classList.remove('is-drop-target');
+      zone?.classList.add('is-drop-target');
+      g.zone = zone;
+      if (zone) setAnnouncement(`Release to move ${people.get(g.id)?.name} to ${zone.dataset.projectName}.`);
+    }
+    if (zone) {
+      // Held over another group: the row follows the pointer and its own list stays still.
+      g.to = g.from;
+      setPreview({ id: g.id, from: g.from, to: g.from, delta, height: source.height, top: 0, away: true });
+      return;
+    }
     g.to = closestEmployeeSlot(
       g.rows.map((r) => r.top + r.height / 2),
       source.top + source.height / 2 + delta,
@@ -166,6 +204,7 @@ export function EmployeeList({
       delta,
       height: source.height,
       top: target.top - g.listTop + (g.to > g.from ? target.height - source.height : 0),
+      away: false,
     });
   }
 
@@ -188,7 +227,7 @@ export function EmployeeList({
   }
 
   function down(event: PointerEvent<HTMLDivElement>, id: string) {
-    if (event.button !== 0 || !event.isPrimary || gesture.current || employees.length < 2) return;
+    if (event.button !== 0 || !event.isPrimary || gesture.current || (employees.length < 2 && !onMoveTo)) return;
     const target = event.target as HTMLElement;
     // Touch users scroll normally over names; the portrait is the drag handle.
     if (event.pointerType === 'touch' && !target.closest('.agent-avatar')) return;
@@ -214,6 +253,7 @@ export function EmployeeList({
       frame: 0,
       rows,
       listTop: list.current.getBoundingClientRect().top,
+      zone: null,
     };
     capture.setPointerCapture(event.pointerId);
   }
@@ -260,13 +300,13 @@ export function EmployeeList({
       }}
     >
       <span id={instructionsId} className="reorder-screen-reader">
-        Drag to reorder. On touch screens, drag the portrait. Or use Alt and the Up or Down arrow
-        key. Escape cancels a drag.
+        Drag to reorder{onMoveTo ? ', or onto a project to move it there' : ''}. On touch screens, drag
+        the portrait. Or use Alt and the Up or Down arrow key. Escape cancels a drag.
       </span>
       <span className="reorder-screen-reader" role="status" aria-live="polite" aria-atomic="true">
         {announcement}
       </span>
-      {preview && (
+      {preview && !preview.away && (
         <div
           className="employee-drop-slot"
           aria-hidden="true"

@@ -691,19 +691,96 @@ dialog.confirm-workspace-action {
   z-index: 3;
   height: 0;
 }
-.jump-to-latest button {
+.jump-to-latest-button {
+  --jump-size: 36px;
   position: absolute;
-  bottom: var(--space-2);
+  bottom: var(--space-3);
   left: 50%;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  white-space: nowrap;
+  width: var(--jump-size);
+  min-height: var(--jump-size);
+  height: var(--jump-size);
+  padding: 0;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 50%;
   background: var(--raised);
-  box-shadow: 0 4px 14px #0000001a;
+  color: var(--muted);
+  box-shadow:
+    0 1px 2px #0000000f,
+    0 6px 16px -4px #00000024;
+  /* Hidden: faded, slightly lower and smaller. Visibility flips after the fade
+     so a hidden button can't be clicked, focused or found by a screen reader. */
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, 6px) scale(0.9);
+  transition:
+    opacity 160ms ease,
+    transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 140ms,
+    border-color 140ms,
+    visibility 0s linear 200ms;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+/* A larger, invisible touch area than the visible circle. */
+.jump-to-latest-button::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+}
+.jump-to-latest[data-shown] .jump-to-latest-button {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0) scale(1);
+  transition:
+    opacity 160ms ease,
+    transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 140ms,
+    border-color 140ms,
+    visibility 0s;
+}
+/* The shared button hover swaps in a solid tint; this one keeps its surface.
+   Phones apply hover on tap and keep it, so hover only counts with a mouse. */
+.jump-to-latest-button:hover {
+  background: var(--raised);
+}
+@media (hover: hover) {
+  .jump-to-latest-button:hover {
+    color: var(--ink);
+    border-color: color-mix(in srgb, var(--line), var(--ink) 18%);
+  }
+}
+.jump-to-latest[data-shown] .jump-to-latest-button:active {
+  transform: translate(-50%, 0) scale(0.94);
+  transition-duration: 80ms;
+}
+.jump-to-latest-button:focus-visible {
+  outline-offset: 2px;
+}
+/* Something new arrived below while you were reading back. */
+.jump-to-latest-dot {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--raised);
+}
+:root[data-theme='dark'] .jump-to-latest-button {
+  box-shadow:
+    0 1px 2px #00000040,
+    0 8px 20px -6px #00000080;
+}
+@media (prefers-reduced-motion: reduce) {
+  .jump-to-latest-button,
+  .jump-to-latest[data-shown] .jump-to-latest-button {
+    transform: translate(-50%, 0);
+  }
+  .jump-to-latest[data-shown] .jump-to-latest-button:active {
+    transform: translate(-50%, 0);
+  }
 }
 .history-load-state {
   display: grid;
@@ -732,6 +809,60 @@ dialog.confirm-workspace-action {
 }
 .history-retry-inline {
   color: var(--red);
+}
+.history-skeleton {
+  display: grid;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding-top: 6px;
+  animation: history-skeleton-in 240ms ease both;
+}
+.history-skeleton-row {
+  display: flex;
+  gap: 13px;
+  padding: 14px 34px;
+}
+.history-skeleton-avatar {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.history-skeleton-lines {
+  display: grid;
+  flex: 1;
+  gap: 9px;
+  padding-top: 3px;
+}
+.history-skeleton-avatar,
+.history-skeleton-lines > span {
+  background: var(--line);
+  opacity: 0.55;
+  animation: history-skeleton-pulse 1.6s ease-in-out infinite;
+}
+.history-skeleton-lines > span {
+  height: 10px;
+  border-radius: 5px;
+}
+.history-skeleton-lines > span:first-child {
+  opacity: 0.8;
+}
+@keyframes history-skeleton-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes history-skeleton-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .history-skeleton,
+  .history-skeleton-avatar,
+  .history-skeleton-lines > span {
+    animation: none;
+  }
 }
 .message {
   display: flex;
@@ -960,15 +1091,22 @@ dialog.confirm-workspace-action {
 .prose p {
   margin: 0 0 var(--space-3);
 }
+/* New words surface from nothing, softly in focus, overlapping the words around
+   them so the reply reads as one continuous wave rather than a series of steps. */
 .text-reveal {
-  animation: text-reveal 160ms ease-out both;
+  animation: text-reveal 420ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 @keyframes text-reveal {
   from {
-    opacity: 0.35;
+    opacity: 0;
+    filter: blur(2px);
+  }
+  55% {
+    filter: blur(0);
   }
   to {
     opacity: 1;
+    filter: blur(0);
   }
 }
 .prose li {
@@ -1640,17 +1778,6 @@ dialog.confirm-workspace-action {
 .composer-hint {
   font-size: 12px;
   color: var(--muted);
-}
-.composer-steer-hint {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-@media (max-width: 560px) {
-  .composer-steer-hint {
-    display: none;
-  }
 }
 .composer-spacer {
   flex: 1;

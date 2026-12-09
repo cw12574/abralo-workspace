@@ -84,6 +84,8 @@ export interface Employee {
   ownerId: string;
   dmId: string;
   createdAt: string;
+  /** The project this agent works on, if any. An agent is on at most one project. */
+  projectId?: string;
   deactivatedAt?: string | null;
   deactivatedScheduleIds?: string[];
 }
