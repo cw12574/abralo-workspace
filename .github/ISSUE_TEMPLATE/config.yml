@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Share first-run feedback
+    url: https://github.com/cw12574/abralo-workspace/issues/new?template=first_run_feedback.yml
+    about: Tell us whether you got a useful first result and what made setup harder.
   - name: Installation and first task
     url: https://github.com/cw12574/abralo-workspace/blob/main/docs/preview/START-HERE.md
     about: Download the packaged app, connect a provider and check your first result.

@@ -1,0 +1,84 @@
+name: First-run feedback
+description: Tell us whether you got a useful result from Abralo and what got in the way.
+title: "First-run feedback: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This feedback is public. Keep it general: do not include source code you cannot share, private prompts, account identifiers, sign-in codes, credentials, workspace databases, or unreviewed logs. For suspected vulnerabilities, use [the security policy](https://github.com/cw12574/abralo-workspace/blob/main/SECURITY.md) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Abralo version
+      placeholder: v1.0.2
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows x64
+        - macOS Apple silicon
+        - macOS Intel
+        - Linux x64
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Agent provider you tried
+      options:
+        - Codex
+        - Claude Code
+        - OpenCode
+        - More than one
+        - Not yet connected
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: How far did you get?
+      options:
+        - Completed a useful task
+        - Got a result, but could not use it
+        - Blocked during installation or setup
+        - Installed, but have not tried a task
+        - Haven't installed it yet
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: What did you try, and what happened?
+      description: A short description is enough. Avoid details that identify a private project.
+    validations:
+      required: true
+  - type: dropdown
+    id: setup_time
+    attributes:
+      label: Approximate time from starting setup to a useful result
+      options:
+        - Under 10 minutes
+        - 10 to 30 minutes
+        - 30 to 60 minutes
+        - More than an hour
+        - I did not reach a useful result
+        - Not sure
+    validations:
+      required: false
+  - type: textarea
+    id: blocker
+    attributes:
+      label: Where did you get stuck or need help?
+      description: Optional. Include a short reproduction, not a full log or conversation.
+    validations:
+      required: false
+  - type: textarea
+    id: repeat
+    attributes:
+      label: What would make you use Abralo again?
+    validations:
+      required: false
