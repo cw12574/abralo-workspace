@@ -52,3 +52,10 @@ if (process.platform === 'darwin') {
   );
 }
 console.log('Installed: ' + target);
+// If an older Abralo is running, switch it to this version now; otherwise start nothing.
+{
+  const { spawnSync } = await import('node:child_process');
+  const switched = spawnSync(node, [launcher, '--background', '--if-running'], { stdio: 'inherit' });
+  if (switched.status !== 0)
+    console.log('Abralo was running and could not switch to this version. Restart your computer, then open Abralo.');
+}

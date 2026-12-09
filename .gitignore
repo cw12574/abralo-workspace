@@ -15,3 +15,4 @@ playwright-report/
 /docs/*
 !/docs/preview/
 !/docs/preview/**
+previous-release/
