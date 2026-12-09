@@ -54,11 +54,7 @@ Open **Abralo** from your application menu. Do not use `sudo`.
 2. Create your first employee: pick a ready-made one, such as Inbox Helper, or give it a name and say what it should help with.
 3. Connect it to Codex, Claude Code or OpenCode. Choose **Sign in** and finish in the browser tab that opens; for Codex, enter the code shown. Abralo notices when you're signed in. Never paste passwords or API keys into ordinary chat.
 
-You land in its conversation. A ready-made employee's suggested request waits in the message box for you to change or send.
-
-A good first request:
-
-> Help me plan something I'm working on this week. Ask me what you need, then write a one-page plan.
+You land in its conversation. A ready-made employee's suggested request waits in the message box for you to change or send. To try Abralo on code, choose **Start a project** in the sidebar and pick a folder or GitHub repository, then follow the [first coding task guide](FIRST-CODING-TASK.md) for a read-only review followed by a small change you can inspect.
 
 ## Good to know
 

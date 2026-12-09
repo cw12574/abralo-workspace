@@ -1,16 +1,16 @@
 # Abralo
 
-**Your AI company, on your own computer.**
+**A local workspace for your AI coding agents.**
 
 [![Build](https://github.com/cw12574/abralo-workspace/actions/workflows/build.yml/badge.svg)](https://github.com/cw12574/abralo-workspace/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/cw12574/abralo-workspace)](https://github.com/cw12574/abralo-workspace/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Abralo is an open-source workspace where you and a team of AI employees get work done. Each employee runs on an agent you already use (Claude Code, Codex or OpenCode), signed in with your own account. Nothing leaves your machine except the model requests you make.
+Abralo brings the coding agents you already use into one workspace. Give each one a role and conversation, point it at a project, and keep its work easy to inspect. Agents run through Claude Code, Codex or OpenCode using your own sign-in. Your workspace stays on your computer; prompts and relevant task context go to the provider you choose.
 
 ![An Abralo conversation with an employee](docs/preview/images/conversation.png)
 
-**[Download](https://github.com/cw12574/abralo-workspace/releases/latest)** · **[Getting started](docs/preview/START-HERE.md)** · **[Release notes](docs/preview/RELEASE-NOTES.md)** · **[Abralo Cloud](https://abralo.com)** (hosted for you)
+**[Download](https://github.com/cw12574/abralo-workspace/releases/latest)** · **[Getting started](docs/preview/START-HERE.md)** · **[Try a coding task](docs/preview/FIRST-CODING-TASK.md)** · **[Share first-run feedback](https://github.com/cw12574/abralo-workspace/issues/new?template=first_run_feedback.yml)** · **[Release notes](docs/preview/RELEASE-NOTES.md)** · **[Abralo Cloud](https://abralo.com)** (hosted for you)
 
 ## Features
 
@@ -18,6 +18,14 @@ Abralo is an open-source workspace where you and a team of AI employees get work
 - **Bring your own agent.** Claude Code, Codex and OpenCode are bundled and use your existing sign-in. Abralo never picks a model API you did not choose.
 - **Connected tools, with approvals.** Stripe and Railway through their official MCP servers, Gmail with your own Google OAuth client, and other services found in the public MCP registry. Any change to the outside world waits for your approval and is never blindly repeated.
 - **Safe with your work.** Git tasks run in their own worktree, agents get an isolated browser per run, and desktop control (Windows) needs a time-limited permission you can revoke.
+
+## Try it on a real coding task
+
+After setup, choose **Start a project** in the sidebar and pick a local folder or GitHub repository. Start with an agent in **Ask** permission mode and give it a small task you can review. For example:
+
+> Read this project’s README and tests. Find one small bug or missing test, explain your proposed change, then wait for me before editing. After I approve the plan, make the change, run the relevant checks, and summarize the files changed and results.
+
+This lets you see how Abralo works with your actual project and your chosen coding agent. In a Git repository, Abralo gives the task its own worktree from the latest commit; it does not copy or overwrite uncommitted changes in your original checkout. Worktrees are for keeping edits separate, not a security boundary. Review the agent’s changes and check results yourself. See the [first coding task guide](docs/preview/FIRST-CODING-TASK.md) for the complete walkthrough.
 
 ## Install
 
