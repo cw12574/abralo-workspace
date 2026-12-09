@@ -78,24 +78,29 @@ const starting = () => {
 };
 const log = join(data, 'service.log');
 // Just after sign-in a computer can be busy for minutes; give up only if the service
-// process has gone, or after five minutes.
-async function waitForService(pid) {
+// process has gone, or after five minutes. When waiting on another copy, that copy may
+// in fact be shutting down (Abralo reopened just after it was closed): if it goes away
+// without serving, return false so this launcher starts a fresh one.
+async function waitForService(pid, another = false) {
   const deadline = Date.now() + 5 * 60_000;
   while (Date.now() < deadline) {
     current = await health();
-    if (matchesWorkspace(current)) return;
+    if (matchesWorkspace(current)) return true;
     if (current)
       throw new Error(
         `Port ${port} answered with a different Workspace build or data directory. The launcher did not open it.`,
       );
-    if (!alive(pid) && !starting()) throw new Error('Workspace stopped while starting. See ' + log);
+    if (!alive(pid) && !starting()) {
+      if (another) return false;
+      throw new Error('Workspace stopped while starting. See ' + log);
+    }
     await new Promise((r) => setTimeout(r, 250));
   }
   throw new Error('Workspace did not start within five minutes. See ' + log);
 }
 const already = !current && starting();
-if (already) await waitForService(already);
-else if (!current) {
+const ready = already ? await waitForService(already, true) : !!current;
+if (!ready) {
   if (existsSync(log) && statSync(log).size > 2 * 1024 * 1024) {
     rmSync(join(data, 'service.previous.log'), { force: true });
     renameSync(log, join(data, 'service.previous.log'));

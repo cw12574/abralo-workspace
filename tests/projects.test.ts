@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../apps/service/src/store.js';
@@ -15,7 +15,7 @@ afterEach(() => {
 const agent = (name: string) => ({ name, harness: 'codex', model: '', cwd: '', role: '', instructions: '' });
 
 async function setup() {
-  const dir = mkdtempSync(join(tmpdir(), 'abralo-projects-'));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'abralo-projects-')));
   roots.push(dir);
   const store = new Store(dir);
   const owner = store.createOwner('Owner');

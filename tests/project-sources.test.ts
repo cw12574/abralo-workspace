@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -11,7 +11,8 @@ import {
   usualPlaces,
 } from '../apps/service/src/project-sources.js';
 
-const home = () => mkdtempSync(join(tmpdir(), 'project-sources-'));
+// Canonical, as the service stores folders: macOS /var is /private/var, Windows temp may be a short 8.3 name.
+const home = () => realpathSync.native(mkdtempSync(join(tmpdir(), 'project-sources-')));
 function checkout(folder: string, remotes: Record<string, string>) {
   mkdirSync(join(folder, '.git'), { recursive: true });
   writeFileSync(
