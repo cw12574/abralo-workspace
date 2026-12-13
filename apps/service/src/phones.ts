@@ -234,7 +234,34 @@ export class Phones {
       online: paired.some((r) => this.online.has(r.space)),
       lastSeenAt: paired.map((r) => r.last_seen_at || '').sort().pop() || null,
       linkExpiresAt: link?.expires_at || null,
+      // Someone opened the link while this computer was unreachable and never finished joining.
+      linkUsedAt: (link && this.store.setting('phone.linkUsed.' + link.id)) || null,
+      devices: paired.map((r) => ({
+        id: r.id,
+        name: r.name,
+        online: this.online.has(r.space),
+        lastSeenAt: r.last_seen_at,
+      })),
     };
+  }
+
+  /**
+   * The relay uses a link up when it is opened, before this computer has answered.
+   * Opened while this computer was asleep, it can't be opened again, so note it for
+   * the owner, who can make a new one. (A browser that kept its half joins by itself.)
+   */
+  private async checkLink(row: PhoneRow) {
+    if (row.state !== 'pairing' || this.store.setting('phone.linkUsed.' + row.id)) return;
+    try {
+      const state = await this.call('GET', `/v1/spaces/${row.space}/online`);
+      const current = this.row(row.id);
+      if (state?.paired && current?.state === 'pairing') {
+        this.store.set('phone.linkUsed.' + row.id, now());
+        this.changed(row.user_id);
+      }
+    } catch {
+      /* Checked again on the next reconnect. */
+    }
   }
 
   /** Disconnects every device a person has, and any link they haven't used yet. */
@@ -259,6 +286,7 @@ export class Phones {
 
   private async forget(row: PhoneRow) {
     this.store.run('DELETE FROM phones WHERE id=?', row.id);
+    this.store.run('DELETE FROM settings WHERE key=?', 'phone.linkUsed.' + row.id);
     this.store.run("DELETE FROM subscriptions WHERE json_extract(data,'$.phone')=?", row.id);
     this.listeners.get(row.space)?.abort();
     this.listeners.delete(row.space);
@@ -315,6 +343,7 @@ export class Phones {
           }
           if (!res.ok || !res.body) throw new Error('listen');
           delay = 1000;
+          void this.checkLink(row);
           await this.readCalls(space, res.body, controller.signal);
         } catch {
           /* Reconnect below. */
@@ -413,11 +442,12 @@ export class Phones {
     const method = String(request.method || 'GET').toUpperCase();
     if (!safeTunnelPath(request.path) || !/^(GET|HEAD|POST|PUT|PATCH|DELETE)$/.test(method))
       return reply.json(400, { error: 'Bad request.' });
-    if (remoteBlocked(method, request.path)) return reply.json(403, { error: 'Not available from a phone.' });
+    if (remoteBlocked(method, request.path))
+      return reply.json(403, { error: 'Not available here. Use Abralo on the computer it runs on.' });
     const origin = this.options.origin();
     if (!origin) return reply.json(503, { error: 'Abralo is starting.' });
     const body = request.body ? Buffer.from(request.body, 'base64') : undefined;
-    if (body && body.length > MAX_CALL_BODY) return reply.json(413, { error: 'Too large to send from a phone.' });
+    if (body && body.length > MAX_CALL_BODY) return reply.json(413, { error: 'Too large to send from here. The limit is 5 MB.' });
 
     const headers: Record<string, string> = {};
     for (const name of FORWARD_REQUEST) {

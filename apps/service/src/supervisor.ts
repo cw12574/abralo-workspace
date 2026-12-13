@@ -1088,16 +1088,36 @@ export class Supervisor {
     this.inflight.add(task);
   }
   /**
-   * The run as its approver sees it. A friend's task asks the agent's owner, never
-   * the friend: it is the owner's computer the agent is working on.
+   * The run as its approver sees it. A friend's or teammate's task asks the agent's
+   * owner, never the person who started it: it is the owner's computer, accounts and
+   * folders the agent works with. A teammate still answers the agent's own questions.
    */
-  private forApprover(r: any) {
-    if (!r || this.store.user(r.user_id)?.role !== 'remote') return r;
+  private forApprover(r: any, kind?: string) {
+    if (!r) return r;
     const owner = this.store.employee(r.employee_id)?.ownerId;
-    return owner ? { ...r, user_id: owner } : r;
+    if (!owner || owner === r.user_id) return r;
+    const requester = this.store.user(r.user_id);
+    if (requester?.role !== 'remote' && kind === 'question') return r;
+    return { ...r, user_id: owner, requestedBy: requester?.name };
+  }
+  /** The owner approves in the conversation it came from, so they must be able to open it. */
+  private approverSees(r: any) {
+    if (!r?.requestedBy) return;
+    const added = this.store.run(
+      'INSERT OR IGNORE INTO members(conversation_id,user_id) VALUES(?,?)',
+      r.conversation_id,
+      r.user_id,
+    );
+    if (added.changes) this.store.emit('workspace.changed', null, {}, r.user_id);
+  }
+  /** Shown on the owner's card: who the agent was working for. */
+  private asked(r: any, data: any) {
+    return r?.requestedBy ? { ...data, requestedBy: r.requestedBy } : data;
   }
   decision(runId: string, data: any): Promise<any> {
-    const r = this.forApprover(this.store.one('SELECT * FROM runs WHERE id=?', runId));
+    const r = this.forApprover(this.store.one('SELECT * FROM runs WHERE id=?', runId), data?.kind);
+    this.approverSees(r);
+    data = this.asked(r, data);
     if (this.store.setting('watch.message.' + r.message_id))
       return Promise.resolve({
         allow: false,
@@ -1155,6 +1175,8 @@ export class Supervisor {
       r = this.forApprover(s.one('SELECT * FROM runs WHERE id=?', runId));
     if (!r || s.setting('run.readOnly.' + runId, false))
       throw new ApiError(403, 'Approval unavailable in this task.');
+    this.approverSees(r);
+    data = this.asked(r, data);
     if (!this.approvalActions.has(data.actionType))
       throw new ApiError(400, 'Unknown approval action.');
     const previous = s
@@ -1194,9 +1216,11 @@ export class Supervisor {
    */
   ask(runId: string, data: any, requestKey: string): { id: string; state: 'pending' | 'declined' } {
     const s = this.store,
-      r = this.forApprover(s.one('SELECT * FROM runs WHERE id=?', runId));
+      r = this.forApprover(s.one('SELECT * FROM runs WHERE id=?', runId), data?.kind);
     if (!r || s.setting('run.readOnly.' + runId, false))
       throw new ApiError(403, 'This task is limited to review or research.');
+    this.approverSees(r);
+    data = this.asked(r, data);
     const matches = s.all(
       `SELECT d.* FROM decisions d JOIN runs r ON r.id=d.run_id
        WHERE d.user_id=? AND r.employee_id=? AND json_extract(d.data,'$.requestKey')=? ORDER BY d.rowid DESC`,
@@ -1293,9 +1317,13 @@ export class Supervisor {
     for (const runId of Object.values(s.setting('decision.waiters.' + id, {})) as string[]) {
       if (delivered.has(runId)) continue;
       const run = s.one('SELECT * FROM runs WHERE id=?', runId);
-      if (!run || run.user_id !== userId) continue;
+      // The approver's own task, or one an agent of theirs is doing for a teammate.
+      // (A friend's request resumes through the friend link, not here.)
+      const forTeammate =
+        !!run && this.store.user(run.user_id)?.role !== 'remote' && this.forApprover(run).user_id === userId;
+      if (!run || (run.user_id !== userId && !forTeammate)) continue;
       await this.resumeTask?.(
-        userId,
+        run.user_id,
         run,
         'decision.' + id,
         `The human approved your saved request: ${data.title}.\nResult: ${JSON.stringify(outcome.result ?? {})}\nContinue the original task now from its current state. Do not ask for this again or repeat completed work.`,

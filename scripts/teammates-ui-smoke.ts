@@ -17,7 +17,7 @@ mkdirSync(shots, { recursive: true });
 const relay = createRelay({ database: ':memory:', publicDir: resolve('packages/relay/public') });
 const relayUrl = await relay.listen(0, '127.0.0.2');
 
-const store = new Store(mkdtempSync(join(tmpdir(), 'workspace-teammates-ui-')));
+let store = new Store(mkdtempSync(join(tmpdir(), 'workspace-teammates-ui-')));
 const owner = store.createOwner('Chris');
 store.set('workspace.onboarded', true);
 store.set('workspace.name', 'Northwind');
@@ -27,20 +27,29 @@ store.createEmployee(owner.id, { name: 'Rowan', role: 'Research', harness: 'code
 store.addMessage(agent.dmId, owner.id, owner.name, 'human', 'Can you check the build?');
 store.addMessage(agent.dmId, agent.id, agent.name, 'agent', 'The build passed, and all 502 tests are green.');
 let origin = '';
-const { app, supervisor } = await createApp(store, {
-  staticRoot: resolve('dist/web'),
-  phones: { relay: relayUrl, origin: () => origin },
-});
-supervisor.adapters.codex = {
-  info: async () => ({ harness: 'codex', installed: true, authenticated: true, version: 'x', detail: '' }) as any,
-  run: async (input: any) => {
-    await new Promise((r) => setTimeout(r, 300));
-    input.emit({ type: 'text', text: 'Hi Sam, I’ll take a look now.' });
-    input.emit({ type: 'complete', data: { cancelled: false } });
-  },
-  dispose: async () => {},
-} as any;
-origin = await app.listen({ host: '127.0.0.1', port: 0 });
+async function start(on: Store) {
+  const started = await createApp(on, {
+    staticRoot: resolve('dist/web'),
+    phones: { relay: relayUrl, origin: () => origin },
+  });
+  started.supervisor.adapters.codex = {
+    info: async () => ({ harness: 'codex', installed: true, authenticated: true, version: 'x', detail: '' }) as any,
+    run: async (input: any) => {
+      await new Promise((r) => setTimeout(r, 300));
+      if (/install/i.test(JSON.stringify(input.prompt ?? input.text ?? input))) {
+        // A shell command on Chris's computer: Chris approves it, not Sam.
+        input.emit({ type: 'text', text: 'I need to install the packages first. ' });
+        const answer = await input.decide({ kind: 'permission', title: 'Run npm install', detail: 'npm install', toolName: 'Bash' });
+        input.emit({ type: 'text', text: answer?.allow === false ? 'Chris said no, so I left them.' : 'Installed, and the tests pass.' });
+      } else input.emit({ type: 'text', text: 'Hi Sam, I’ll take a look now.' });
+      input.emit({ type: 'complete', data: { cancelled: false } });
+    },
+    dispose: async () => {},
+  } as any;
+  origin = await started.app.listen({ host: '127.0.0.1', port: 0 });
+  return started;
+}
+let { app } = await start(store);
 
 const browser = await chromium.launch({ channel: process.env.CHROMIUM_PATH ? undefined : 'chrome', executablePath: process.env.CHROMIUM_PATH || undefined, headless: true });
 const errors: string[] = [];
@@ -117,14 +126,31 @@ await chrisBox.click();
 await chrisBox.pressSequentially('I’m in. Thanks for the invite!');
 await teammate.getByRole('button', { name: 'Send message' }).click();
 await expect(teammate.getByText('I’m in. Thanks for the invite!')).toBeVisible({ timeout: 20000 });
-await laptop.locator('nav').getByRole('button', { name: /Sam Patel/ }).click();
+await laptop.locator('nav').getByRole('button', { name: /^S Sam Patel/ }).click();
 await expect(laptop.getByText('I’m in. Thanks for the invite!')).toBeVisible({ timeout: 20000 });
 await shot(laptop, '7-owner-reads-teammate-light');
+
+// Ada needs to run a command for Sam: Chris approves it, from Sam's conversation.
+await teammate.locator('nav').getByRole('button', { name: /^Ada/ }).first().click();
+const adaBox = teammate.getByRole('textbox', { name: /message/i }).first();
+await adaBox.click();
+await adaBox.pressSequentially('Please install the packages');
+await teammate.getByRole('button', { name: 'Send message' }).click();
+await expect(teammate.getByText('I need to install the packages first.')).toBeVisible({ timeout: 20000 });
+await expect(teammate.getByRole('button', { name: 'Allow this action' })).toHaveCount(0);
+await expect(teammate.getByText('Waiting for Chris to approve')).toBeVisible({ timeout: 10000 });
+await shot(teammate, '7b-teammate-waits-for-owner-dark');
+await laptop.locator('nav').getByRole('button', { name: /Ada.*with Sam Patel/ }).click();
+await expect(laptop.getByText('Sam Patel asked')).toBeVisible({ timeout: 20000 });
+await shot(laptop, '7c-owner-approves-light');
+await laptop.getByRole('button', { name: 'Allow this action' }).click();
+await expect(teammate.getByText('Installed, and the tests pass.')).toBeVisible({ timeout: 20000 });
 
 // --------------------------------------------- the same, dark and on a phone-size screen
 const dark = await ownerPage('dark');
 await dark.getByRole('button', { name: 'Invite a teammate' }).click();
-await expect(dark.getByRole('dialog').getByText('Online')).toBeVisible();
+await expect(dark.getByRole('dialog').getByText('Online', { exact: true })).toBeVisible();
+await expect(dark.getByRole('dialog').getByText(/Joined from Windows computer/)).toBeVisible();
 await shot(dark, '8-owner-invite-dark');
 const phone = await ownerPage('light', true);
 await phone.getByRole('button', { name: /navigation|menu/i }).first().click().catch(() => {});
@@ -140,13 +166,35 @@ await shot(laptop, '10-owner-add-human-light');
 await laptop.keyboard.press('Escape');
 
 // ---------------------------------------------------------------- removal
-await dark.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+await dark.getByRole('dialog').getByRole('button', { name: 'Remove Sam Patel', exact: true }).click();
 await shot(dark, '11-owner-remove-confirm-dark');
-await dark.getByRole('dialog').getByRole('button', { name: 'Remove Sam' }).click();
+await dark.getByRole('dialog').getByRole('button', { name: 'Remove Sam', exact: true }).click();
 await expect(dark.getByRole('dialog').getByText('Sam Patel')).toHaveCount(0, { timeout: 10000 });
 await teammate.reload();
 await expect(teammate.getByText(/disconnected from Northwind/)).toBeVisible({ timeout: 30000 });
 await shot(teammate, '12-teammate-removed-dark');
+
+// ------------------------------------- a link opened while the computer is off
+// Close what's done, to keep the run light on small machines.
+for (const page of [laptop, dark, phone, teammate]) await page.context().close();
+const late = await ownerPage('light');
+await late.getByRole('button', { name: 'Invite a teammate' }).click();
+await late.getByRole('dialog').getByLabel('Their name').fill('Jo Reyes');
+await late.getByRole('dialog').getByRole('button', { name: 'Get invite link' }).click();
+const joLink = await late.getByRole('dialog').getByLabel('Link for Jo').inputValue();
+// The owner's computer goes to sleep.
+await late.context().close();
+await app.close();
+const jo = await (await browser.newContext({ viewport: { width: 1280, height: 820 } })).newPage();
+watch(jo, 'jo');
+await jo.goto(joLink);
+await expect(jo.getByText('You’ll join as soon as the computer running Abralo wakes.')).toBeVisible({ timeout: 30000 });
+await shot(jo, '13-teammate-link-while-asleep');
+// Abralo starts again; Jo's page finishes joining by itself.
+store = new Store(store.dir);
+({ app } = await start(store));
+await expect(jo.locator('nav')).toContainText('Ada', { timeout: 60000 });
+await shot(jo, '14-teammate-joined-after-wake');
 
 await browser.close();
 await app.close();

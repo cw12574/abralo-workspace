@@ -110,11 +110,19 @@
   // ---------------------------------------------------------------- screens
 
   function welcome(note) {
-    show({
-      title: 'Abralo on your phone',
-      lede: 'On your computer, open Abralo and choose <strong>Connect your phone</strong>. Then scan the code with this phone’s camera.',
-      note,
-    });
+    show(
+      handheld
+        ? {
+            title: 'Abralo on your phone',
+            lede: 'On your computer, open Abralo and choose <strong>Connect your phone</strong>. Then scan the code with this phone’s camera. Invited to a team? Open the link you were sent.',
+            note,
+          }
+        : {
+            title: 'Abralo',
+            lede: 'Invited to a team? Open the link you were sent. To use your own Abralo from here, open it on the computer it runs on and choose <strong>Connect your phone</strong>.',
+            note,
+          },
+    );
   }
 
   async function pair() {
@@ -131,8 +139,9 @@
     if (invite.r.replace(/\/$/, '') !== location.origin)
       return show({ title: 'Wrong address', lede: 'This code belongs to a different Abralo relay.', error: 'Scan the code again from your computer.' });
     show({ title: 'Connecting', lede: `to <strong>${computer}</strong>`, status: 'Setting up a private connection' });
+    let pairing;
     try {
-      const pairing = await T.join(invite);
+      pairing = await T.join(invite);
       await T.savePairing(pairing);
       await serviceWorker();
       const res = await T.call(pairing, { method: 'GET', path: '', headers: {}, hello: { name: deviceName() } });
@@ -140,6 +149,13 @@
       if (ios && !standalone) leaveForHomeScreen(pairing);
       connected(computer);
     } catch (error) {
+      // The link is already used up at the relay, so keep this connection and finish
+      // joining by ourselves as soon as the computer running Abralo is back.
+      if (pairing && error && error.offline) {
+        pairing.helloPending = deviceName();
+        await T.savePairing(pairing).catch(() => {});
+        return waiting(pairing);
+      }
       await T.forgetPairing().catch(() => {});
       show({
         title: 'Couldn’t connect',
@@ -189,6 +205,19 @@
     const check = async () => {
       const state = await T.status(pairing);
       if (state.paired === false) return disconnected(pairing);
+      if (state.online && pairing.helloPending) {
+        try {
+          const res = await T.call(pairing, { method: 'GET', path: '', headers: {}, hello: { name: pairing.helloPending } });
+          if (res.status !== 204) throw new Error(`The computer running Abralo did not accept this ${here}.`);
+          delete pairing.helloPending;
+          await T.savePairing(pairing);
+        } catch (error) {
+          if (error && (error.offline || error.timeout)) return;
+          clearInterval(polling);
+          await T.forgetPairing().catch(() => {});
+          return welcome(escape(error.message || 'Something went wrong.'));
+        }
+      }
       if (state.online) {
         clearInterval(polling);
         // Reload once into Abralo; if that still fails, stay here rather than loop.
@@ -210,8 +239,10 @@
         title: state.unreachable ? 'No connection' : `${name} is asleep`,
         lede: state.unreachable
           ? `This ${here} is offline. Abralo will reconnect when it’s back.`
-          : 'Abralo will reconnect as soon as it wakes. Your agents carry on while it’s awake.',
-        status: state.unreachable ? 'Waiting for a connection' : 'Waiting for your computer',
+          : pairing.helloPending
+            ? 'You’ll join as soon as the computer running Abralo wakes. You can leave this page open, or come back to it later.'
+            : 'Abralo will reconnect as soon as it wakes. Your agents carry on while it’s awake.',
+        status: state.unreachable ? 'Waiting for a connection' : `Waiting for ${name}`,
         tone: 'asleep',
         note: state.unreachable ? '' : 'While it’s plugged in, Abralo keeps it awake as long as agents are working.',
       });

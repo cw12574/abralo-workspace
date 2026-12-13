@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { Store } from '../apps/service/src/store.js';
+import { Store, uid } from '../apps/service/src/store.js';
 import { createApp } from '../apps/service/src/app.js';
 import { createRelay } from '../packages/relay/src/server.js';
 
@@ -39,7 +39,7 @@ async function setup() {
   const agent = s.createEmployee(owner.id, { name: 'Ada', role: 'Engineer', harness: 'codex' });
   s.createEmployee(owner.id, { name: 'Bea', role: 'Research', harness: 'codex', deactivatedAt: new Date().toISOString() });
   let origin = '';
-  const { app } = await createApp(s, { staticRoot: web, phones: { relay: relayUrl, origin: () => origin } });
+  const { app, supervisor } = await createApp(s, { staticRoot: web, phones: { relay: relayUrl, origin: () => origin } });
   origin = await app.listen({ host: '127.0.0.1', port: 0 });
   cleanups.push(() => app.close());
   const headers = { cookie: 'workspace=' + s.newSession(owner.id), 'x-workspace-request': '1' };
@@ -49,7 +49,7 @@ async function setup() {
     if (res.statusCode >= 400) throw Object.assign(new Error(`${method} ${url} ${res.statusCode}: ${body.error}`), { status: res.statusCode });
     return body;
   };
-  return { s, owner, agent, app, api, T: browserTunnel(), relayUrl };
+  return { s, owner, agent, app, supervisor, api, T: browserTunnel(), relayUrl, web };
 }
 
 async function join_(T: any, url: string, name = 'Windows computer') {
@@ -144,4 +144,95 @@ it('removes a teammate everywhere at once', async () => {
   expect(stale.statusCode).toBe(401);
   // Only teammates can be removed this way, never the owner.
   await expect(api('DELETE', `/teammates/${ws.user.id}`)).rejects.toMatchObject({ status: 404 });
+});
+
+/** A task Sam's message started, as the supervisor records it. */
+function teammateRun(s: Store, userId: string, agentId: string, conversationId: string) {
+  const id = uid();
+  const at = new Date().toISOString();
+  s.run(
+    'INSERT INTO runs(id,conversation_id,user_id,employee_id,message_id,response_id,state,created_at,updated_at,context_key) VALUES(?,?,?,?,?,?,?,?,?,?)',
+    id, conversationId, userId, agentId, uid(), uid(), 'running', at, at, uid(),
+  );
+  return id;
+}
+
+it("asks the agent's owner, not the teammate, before it acts on the owner's computer", async () => {
+  const { api, T, s, owner, agent, supervisor } = await setup();
+  const invite = await api('POST', '/teammates', { name: 'Sam Patel', shareAgents: true });
+  const pairing = await join_(T, invite.url);
+  const theirs = await (await call(T, pairing, 'GET', '/api/workspace')).json();
+  const dm = theirs.employees.find((e: any) => e.name === 'Ada').dmId;
+  // The owner is in Sam's conversation with Ada, and sees it under Sam.
+  const sam = (await api('GET', '/workspace')).humans.find((h: any) => h.id === invite.id);
+  expect(sam.conversations).toEqual([{ id: dm, agentId: agent.id, agentName: 'Ada' }]);
+
+  const run = teammateRun(s, invite.id, agent.id, dm);
+  // A browser form, a website sign-in, an API key, a folder: all saved requests go to Chris.
+  const form = supervisor.ask(run, { kind: 'permission', actionType: 'browser_form', title: 'Submit a form on example.com', detail: {} }, 'browser:1');
+  const row = s.one('SELECT * FROM decisions WHERE id=?', form.id);
+  expect(row.user_id).toBe(owner.id);
+  expect(JSON.parse(row.data).requestedBy).toBe('Sam Patel');
+  // A shell command or file edit the provider asks about, too.
+  void supervisor.decision(run, { kind: 'permission', title: 'Run npm install' });
+  expect(s.one("SELECT user_id FROM decisions WHERE json_extract(data,'$.title')='Run npm install'").user_id).toBe(owner.id);
+  // Ada's own question is Sam's to answer.
+  const asking = teammateRun(s, invite.id, agent.id, dm);
+  void supervisor.decision(asking, { kind: 'question', title: 'Which branch?', questions: [{ question: 'Which branch?' }] });
+  expect(s.one("SELECT user_id FROM decisions WHERE json_extract(data,'$.title')='Which branch?'").user_id).toBe(invite.id);
+
+  // Chris sees the cards, with who asked, in Sam's conversation.
+  const forChris = await api('GET', `/conversations/${dm}/messages`);
+  expect(forChris.decisions.map((d: any) => [d.title, d.requestedBy])).toEqual(
+    expect.arrayContaining([['Submit a form on example.com', 'Sam Patel'], ['Run npm install', 'Sam Patel']]),
+  );
+  // Sam sees only his question, and can't approve Chris's cards.
+  const forSam = await (await call(T, pairing, 'GET', `/api/conversations/${dm}/messages`)).json();
+  expect(forSam.decisions.map((d: any) => d.title)).toEqual(['Which branch?']);
+  const approve = await call(T, pairing, 'POST', `/api/decisions/${form.id}`, { version: 1, allow: true });
+  expect(approve.status).toBe(403);
+});
+
+it('lets only the agent\'s owner give it folder or repository access', async () => {
+  const { s, agent, owner, supervisor, api } = await setup();
+  const invite = await api('POST', '/teammates', { name: 'Sam Patel', shareAgents: true });
+  const grant = supervisor.approvalActions.get('workspace_access')!;
+  const data = { detail: { type: 'directory', employeeId: agent.id, target: tmpdir() } };
+  await expect(grant(data, { user_id: invite.id }, { allow: true })).rejects.toMatchObject({ statusCode: 403 });
+  expect(await api('GET', `/employees/${agent.id}/access`)).toEqual([]);
+  void owner;
+});
+
+it('tells the owner when a link was opened while this computer was offline, and a new one works', async () => {
+  const env = await setup();
+  const { app, api, T, relayUrl, web } = env;
+  let s = env.s;
+  const invite = await api('POST', '/teammates', { name: 'Lee' });
+  await app.close();
+  // Lee opens the link while Abralo is off: the relay uses it up.
+  const pairing = await T.join(T.decodeInvite(new URL(invite.url).hash));
+  await expect(T.call(pairing, { method: 'GET', path: '', headers: {}, hello: { name: 'Mac' } })).rejects.toMatchObject({ offline: true });
+
+  // Abralo starts again and notices.
+  s = new Store(s.dir);
+  let origin = '';
+  const again = await createApp(s, { staticRoot: web, phones: { relay: relayUrl, origin: () => origin } });
+  origin = await again.app.listen({ host: '127.0.0.1', port: 0 });
+  cleanups.push(() => again.app.close());
+  const headers = { cookie: 'workspace=' + s.newSession(s.one("SELECT id FROM humans WHERE role='owner'").id), 'x-workspace-request': '1' };
+  const lee = async () =>
+    (await again.app.inject({ method: 'GET', url: '/api/workspace', headers })).json().humans.find((h: any) => h.name === 'Lee');
+  await expect.poll(async () => (await lee()).linkUsedAt, { timeout: 15000 }).toBeTruthy();
+  expect(await lee()).toMatchObject({ joined: false });
+
+  // A browser that kept its half of the link still finishes joining by itself.
+  const late = await T.call(pairing, { method: 'GET', path: '', headers: {}, hello: { name: 'Mac' } });
+  expect(late.status).toBe(204);
+  expect(await lee()).toMatchObject({ joined: true, devices: [expect.objectContaining({ name: 'Mac' })] });
+
+  // The owner can remove that one device.
+  const device = (await lee()).devices[0].id;
+  const removed = await again.app.inject({ method: 'DELETE', url: `/api/teammates/${invite.id}/devices/${device}`, headers, payload: {} });
+  expect(removed.statusCode).toBe(200);
+  expect(await lee()).toMatchObject({ joined: false, devices: [] });
 });

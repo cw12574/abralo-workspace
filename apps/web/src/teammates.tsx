@@ -12,14 +12,31 @@ export type Teammate = {
   online?: boolean;
   lastSeenAt?: string | null;
   linkExpiresAt?: string | null;
+  linkUsedAt?: string | null;
+  devices?: { id: string; name: string; online: boolean; lastSeenAt: string | null }[];
+  conversations?: { id: string; agentId: string; agentName: string }[];
 };
+
+/** "2h ago", for when a teammate was last here. */
+export function ago(iso?: string | null, now = Date.now()) {
+  const at = Date.parse(iso || '');
+  if (!Number.isFinite(at)) return '';
+  const minutes = Math.max(0, Math.round((now - at) / 60000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  return days < 30 ? `${days}d ago` : new Date(at).toLocaleDateString();
+}
 
 /** Teammates who reach this workspace from their own browser; the owner's list of them. */
 export const teammatesOf = (humans: any[]): Teammate[] =>
   humans.filter((h) => h.role === 'member' && typeof h.joined === 'boolean');
 
 export function teammateStatus(t: Teammate) {
-  if (t.joined) return t.online ? 'Online' : 'Teammate';
+  if (t.joined) return t.online ? 'Online' : t.lastSeenAt ? `Last seen ${ago(t.lastSeenAt)}` : 'Teammate';
+  if (t.linkUsedAt) return 'Link used, not joined';
   return t.linkExpiresAt ? 'Invited' : 'Link expired';
 }
 
@@ -98,8 +115,9 @@ export function TeammateInvite({
           <span>
             Let them work with your {agentCount === 1 ? 'agent' : `${agentCount} agents`}
             <span className="caption">
-              Agents run on this computer with the access they have now. You can change this per
-              agent later.
+              Agents run on this computer with the access they have now. You’ll see their
+              conversations with your agents and approve anything that needs approval. You can
+              change this per agent later.
             </span>
           </span>
         </label>
@@ -211,13 +229,43 @@ export function TeammateList({ teammates, onChanged }: { teammates: Teammate[]; 
                     >
                       {t.joined ? 'Link for another device' : 'New link'}
                     </button>
-                    <button className="text-button" onClick={() => setConfirm(t.id)}>
+                    <button className="text-button" aria-label={`Remove ${t.name}`} onClick={() => setConfirm(t.id)}>
                       Remove
                     </button>
                   </>
                 )}
               </span>
             </div>
+            {(t.devices || []).map((d) => (
+              <div className="teammate-device" key={d.id}>
+                <span className="caption">
+                  Joined from {d.name}
+                  {' · '}
+                  {d.online ? 'online' : d.lastSeenAt ? `last seen ${ago(d.lastSeenAt)}` : 'not seen yet'}
+                </span>
+                <button
+                  className="text-button"
+                  aria-label={`Remove ${d.name} from ${t.name}'s devices`}
+                  onClick={async () => {
+                    try {
+                      setError('');
+                      await api(`/teammates/${encodeURIComponent(t.id)}/devices/${encodeURIComponent(d.id)}`, {}, 'DELETE');
+                      onChanged();
+                    } catch (e: any) {
+                      setError(e.message);
+                    }
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+            {t.linkUsedAt && !t.joined && (
+              <p className="caption teammate-confirm">
+                Someone opened the link while this computer was offline, so it’s used up. Make a new
+                link and send it again.
+              </p>
+            )}
             {confirm === t.id && (
               <p className="caption teammate-confirm">
                 {t.name} will be signed out everywhere and lose access to your agents. What they

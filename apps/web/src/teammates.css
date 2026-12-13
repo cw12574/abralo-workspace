@@ -91,6 +91,13 @@
   display: flex;
   gap: 12px;
 }
+.teammate-device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -2px 0 8px 34px;
+}
 .teammate-confirm {
   margin: 0 0 8px 34px;
 }
@@ -116,4 +123,9 @@
 .nav-invite:focus-visible {
   color: var(--ink);
   background: color-mix(in srgb, var(--line) 45%, transparent);
+}
+/* On the owner's approval card: whose task the agent was doing. */
+.decision-requester {
+  display: block;
+  margin-top: 2px;
 }

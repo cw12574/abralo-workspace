@@ -878,6 +878,7 @@ function App() {
       </main>
     );
   if (!workspace) return <Login onDone={refresh} error={error} />;
+  viewerId = workspace.user.id;
   if (!workspace.onboarded && workspace.user.role === 'owner')
     return (
       <Onboarding
@@ -1149,7 +1150,7 @@ function App() {
                   <span className="member-kind">Person</span>
                 )}
               </button>
-              {(friendOf(h.id)?.conversations || []).map((c: any) => (
+              {(friendOf(h.id)?.conversations || h.conversations || []).map((c: any) => (
                 <button
                   key={c.id}
                   className={`nav-row employee-row friend-thread-row${selected === c.id ? ' selected' : ''}`}
@@ -1664,6 +1665,7 @@ function App() {
           agentCount={(workspace.employees || []).filter((e: Employee) => e.ownerId === workspace.user.id).length}
           workspaceName={workspace.name}
           remoteConfigured={!!workspace.capabilities?.remoteConfigured}
+          onTeammatesChanged={() => void refresh()}
           project={projects.find((p) => p.id === addTo)}
           providers={providers}
           onClose={() => setModal('')}
@@ -3363,6 +3365,8 @@ function remarkWorkspaceEntities(options: { people: string[] }) {
   };
 }
 
+/** Who is looking, so a run waiting on someone else can say who. */
+let viewerId = '';
 const runStatusLabels: Record<string, string> = {
   accepted: 'Starting',
   dispatching: 'Starting',
@@ -3924,7 +3928,9 @@ function MessageView({
                   <>
                     <span className="run-status-mark" aria-hidden="true" />
                     <span className="run-status-label">
-                      {runStatusLabels[run.state] || run.state.replaceAll('_', ' ')}
+                      {run.approver && run.approverId !== viewerId
+                        ? `Waiting for ${run.approver} to approve`
+                        : runStatusLabels[run.state] || run.state.replaceAll('_', ' ')}
                     </span>
                     {run.error && <span className="run-status-error">{run.error}</span>}
                   </>
@@ -3997,6 +4003,7 @@ function Decision({ decision: d, fail }: any) {
   return (
     <div className="inline-card decision" aria-busy={!!busy}>
       <strong>{d.title}</strong>
+      {d.requestedBy && <span className="caption decision-requester">{d.requestedBy} asked</span>}
       {d.questions?.map((q: any, i: number) => (
         <p key={i}>{q.question || q.header}</p>
       ))}
@@ -4174,7 +4181,7 @@ function DelegationField({ enabled = false }: { enabled?: boolean }) {
     </div>
   );
 }
-function AddEmployee({ providers: knownProviders, onClose, onCreated, project, agentCount, workspaceName, remoteConfigured }: any) {
+function AddEmployee({ providers: knownProviders, onClose, onCreated, project, agentCount, workspaceName, remoteConfigured, onTeammatesChanged }: any) {
   // Sign-in may have changed since the app loaded, for example during setup. Check again.
   const [providers, setProviders] = useState<any[]>(knownProviders || []);
   const chosen = useRef(false);
@@ -4230,15 +4237,13 @@ function AddEmployee({ providers: knownProviders, onClose, onCreated, project, a
         </div>
         {kind === 'human' ? (
           <div className="ui-stack">
-          {!remoteConfigured && (
-            <TeammateInvite agentCount={agentCount} workspaceName={workspaceName} onChanged={() => {}} />
-          )}
+          <TeammateInvite agentCount={agentCount} workspaceName={workspaceName} onChanged={onTeammatesChanged} />
           <details className="same-workspace-invite">
             <summary>Or link with a friend who has their own Abralo</summary>
             <FriendsInvite onJoined={() => void onCreated('')} />
           </details>
-          <details className="same-workspace-invite" hidden={!remoteConfigured} open={remoteConfigured || undefined}>
-            <summary>Invite someone to this workspace's web address</summary>
+          <details className="same-workspace-invite" hidden={!remoteConfigured}>
+            <summary>Or invite someone to this workspace's web address</summary>
           <div className="ui-stack invite-content">
             <p>
               Invite a trusted colleague. They’ll have their own identity and private conversations.

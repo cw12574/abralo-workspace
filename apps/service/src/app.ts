@@ -92,6 +92,9 @@ export async function createApp(
     const { type, employeeId, target } = data.detail;
     if (!store.canUseEmployee(decision.user_id, employeeId))
       throw new ApiError(403, 'Employee access is no longer available.');
+    // Grants last for everyone who uses this agent, so only its owner may give them.
+    if (store.employee(employeeId)?.ownerId !== decision.user_id)
+      throw new ApiError(403, "Only the agent's owner can give it access to folders and repositories.");
     const chosen = target || (type === 'directory' ? resolution.path : resolution.repo);
     const grant =
       type === 'directory'
@@ -161,8 +164,9 @@ export async function createApp(
     let user: any;
     if (req.headers['x-abralo-remote'] !== undefined) {
       const phone = phones.remote(req.headers);
-      if (!phone) throw new ApiError(401, 'This phone is no longer connected to Abralo.');
-      if (remoteBlocked(req.method, req.url)) throw new ApiError(403, 'Not available from a phone.');
+      if (!phone) throw new ApiError(401, 'This device is no longer connected to Abralo.');
+      if (remoteBlocked(req.method, req.url))
+        throw new ApiError(403, 'Not available here. Use Abralo on the computer it runs on.');
       user = store.user(phone.user_id);
       (req as any).phone = phone.id;
     } else user = store.session(req.cookies.workspace || '');
@@ -588,8 +592,15 @@ if ($selected) { [Console]::WriteLine($selected) }
       humans: store
         .all("SELECT id,name,role,password IS NULL AS remoteOnly FROM humans WHERE role<>'removed'")
         .map(({ remoteOnly, ...h }: any) =>
-          // The owner sees whether a teammate has joined from their own browser yet.
-          u.role === 'owner' && h.role === 'member' && remoteOnly ? { ...h, ...teammateState(h.id) } : h,
+          u.role !== 'owner' || h.role !== 'member'
+            ? h
+            : {
+                ...h,
+                // Whether a teammate has joined from their own browser yet, and from what.
+                ...(remoteOnly ? teammateState(h.id) : {}),
+                // Their conversations with your agents, which you can open to approve.
+                conversations: teammateConversations(u.id, h.id),
+              },
         ),
       friends: u.role === 'owner' ? friends.list() : [],
       cursor: store.replay.head(),
@@ -1076,6 +1087,11 @@ if ($selected) { [Console]::WriteLine($selected) }
       for (const id of users) {
         if (!store.user(id) || store.user(id).role === 'removed') throw new ApiError(400, 'Unknown human');
         store.run('INSERT OR IGNORE INTO employee_grants VALUES(?,?)', e.id, id);
+        // A teammate's conversation with your agent includes you, to approve what it does.
+        if (store.user(id).role === 'member') {
+          shareWithTeammate(e, id);
+          continue;
+        }
         if (
           !store.one(
             'SELECT c.id FROM conversations c JOIN members m ON m.conversation_id=c.id WHERE c.employee_id=? AND m.user_id=?',
@@ -1088,7 +1104,7 @@ if ($selected) { [Console]::WriteLine($selected) }
           store.run('INSERT INTO members(conversation_id,user_id) VALUES(?,?)', dm, id);
         }
       }
-      for (const id of new Set([...previous, ...users]))
+      for (const id of new Set([...previous, ...users, e.ownerId]))
         store.emit('workspace.changed', null, {}, id);
     })();
     for (const run of store.all('SELECT id,user_id FROM runs WHERE employee_id=?', e.id)) {
@@ -1167,7 +1183,41 @@ if ($selected) { [Console]::WriteLine($selected) }
   const TEAMMATE_LINK_DAYS = 7;
   const teammateState = (id: string) => {
     const d = phones.devicesOf(id);
-    return { joined: d.joined, online: d.online, lastSeenAt: d.lastSeenAt, linkExpiresAt: d.linkExpiresAt };
+    return {
+      joined: d.joined,
+      online: d.online,
+      lastSeenAt: d.lastSeenAt,
+      linkExpiresAt: d.linkExpiresAt,
+      linkUsedAt: d.linkUsedAt,
+      devices: d.devices,
+    };
+  };
+  const teammateConversations = (ownerId: string, personId: string) =>
+    store
+      .all(
+        `SELECT c.id,c.employee_id FROM conversations c
+         JOIN members a ON a.conversation_id=c.id AND a.user_id=?
+         JOIN members b ON b.conversation_id=c.id AND b.user_id=?
+         JOIN employees e ON e.id=c.employee_id AND e.owner_id=?
+         WHERE c.kind='dm' ORDER BY c.created_at`,
+        personId,
+        ownerId,
+        ownerId,
+      )
+      .map((c: any) => ({ id: c.id, agentId: c.employee_id, agentName: store.employee(c.employee_id)?.name || 'Agent' }));
+  /** A teammate's conversation with one of your agents; you're in it, to approve what it does. */
+  const shareWithTeammate = (agent: { id: string; name: string; ownerId: string }, personId: string) => {
+    let dm = store.one(
+      "SELECT c.id FROM conversations c JOIN members m ON m.conversation_id=c.id WHERE c.kind='dm' AND c.employee_id=? AND m.user_id=?",
+      agent.id,
+      personId,
+    )?.id;
+    if (!dm) {
+      dm = uid();
+      store.run('INSERT INTO conversations VALUES(?,?,?,?,?)', dm, agent.name, 'dm', agent.id, now());
+      store.run('INSERT INTO members(conversation_id,user_id) VALUES(?,?)', dm, personId);
+    }
+    store.run('INSERT OR IGNORE INTO members(conversation_id,user_id) VALUES(?,?)', dm, agent.ownerId);
   };
   const teammate = (req: any) => {
     const t = store.one(
@@ -1209,9 +1259,7 @@ if ($selected) { [Console]::WriteLine($selected) }
       store.db.transaction(() => {
         for (const e of agents) {
           store.run('INSERT OR IGNORE INTO employee_grants VALUES(?,?)', e.id, id);
-          const dm = uid();
-          store.run('INSERT INTO conversations VALUES(?,?,?,?,?)', dm, e.name, 'dm', e.id, now());
-          store.run('INSERT INTO members(conversation_id,user_id) VALUES(?,?)', dm, id);
+          shareWithTeammate(e, id);
         }
       })();
     }
@@ -1222,6 +1270,13 @@ if ($selected) { [Console]::WriteLine($selected) }
     owner(req);
     const t = teammate(req);
     return { id: t.id, name: t.name, ...(await teammateLink(t.id)) };
+  });
+  app.delete('/api/teammates/:id/devices/:device', async (req) => {
+    const me = owner(req);
+    const t = teammate(req);
+    await phones.revoke(t.id, (req.params as any).device);
+    store.emit('workspace.changed', null, {}, me.id);
+    return { ok: true };
   });
   app.delete('/api/teammates/:id', async (req) => {
     const me = owner(req);
@@ -1259,6 +1314,8 @@ if ($selected) { [Console]::WriteLine($selected) }
         )
         .map((r: any) => ({
           ...runSummary(r),
+          // Someone else (the agent's owner) has to approve this before it continues.
+          ...store.approverOf(r),
           limit: store.setting('run.limit.' + r.id),
           autoResume: store.setting('run.autoResume.' + r.id, false),
         })),
