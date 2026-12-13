@@ -386,9 +386,11 @@ export class Store {
   createEmployee(ownerId: string, input: any) {
     const id = uid(),
       dmId = uid();
+    const { canDelegate, ...rest } = input;
     const e: Employee = {
-      ...input,
-      canDelegate: input.canDelegate === true,
+      ...rest,
+      // Only a choice someone made is saved; otherwise the default applies (delegatesToAnyone).
+      ...(typeof canDelegate === 'boolean' ? { canDelegate } : {}),
       id,
       kind: 'agent',
       ownerId,

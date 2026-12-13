@@ -13,7 +13,7 @@ import { taskFolder, checkpoint, releaseTaskFolder } from './task-context.js';
 import { recordEndedRun } from './attention.js';
 import type { WorkspaceAccess } from './workspace-access.js';
 import { collaborationInstructions } from './collaboration.js';
-import { projectGuidance, teammates } from './projects.js';
+import { delegatesToAnyone, projectGuidance, teammates } from './projects.js';
 import { friendRunGuidance, friendScratchFolder } from './friends.js';
 import {
   terminal,
@@ -764,7 +764,8 @@ export class Supervisor {
       // A project's agents read its notes and may hand work to each other.
       const project = friend ? '' : projectGuidance(s, e as any);
       const team = friend ? [] : teammates(s, e as any);
-      const delegates = e.canDelegate === true || team.length > 0;
+      const anyone = delegatesToAnyone(s, e as any);
+      const delegates = anyone || team.length > 0;
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const localNow = new Intl.DateTimeFormat('en-GB', {
         timeZone,
@@ -798,7 +799,7 @@ export class Supervisor {
             instructions +
               '\nWhen you need the human to decide or tell you something, ask in your reply as ordinary conversation, with the options and your recommendation, then end your turn. Their next message is the answer. Do not use a separate question form.\n' +
               computerGuidance +
-              collaborationInstructions(e.canDelegate === true, team.map((t) => t.name)) +
+              collaborationInstructions(anyone, team.map((t) => t.name)) +
               friendGuidance +
               (readOnly
                 ? '\nThis is a bounded review or research task. Return findings to the requester. Do not implement changes or delegate further work.'

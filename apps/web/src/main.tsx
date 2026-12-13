@@ -4175,6 +4175,10 @@ function Decision({ decision: d, fail }: any) {
     </div>
   );
 }
+/**
+ * Hand-offs to anyone in the workspace. It is on by default for employees on a project;
+ * the choice is only saved when someone changes the box (see `delegationChoice`).
+ */
 function DelegationField({ enabled = false }: { enabled?: boolean }) {
   const hintId = useId();
   return (
@@ -4183,9 +4187,16 @@ function DelegationField({ enabled = false }: { enabled?: boolean }) {
         <input type="checkbox" name="canDelegate" defaultChecked={enabled} aria-describedby={hintId} />
         Delegate work to other employees
       </label>
-      <p className="caption" id={hintId}>Allow this agent to hand focused tasks to your other employees.</p>
+      <p className="caption" id={hintId}>
+        Allow this agent to hand focused tasks to any of your other employees. On by default for employees on a project.
+      </p>
     </div>
   );
+}
+/** The delegation choice to save: only when it was already saved, or the box now differs from the default. */
+function delegationChoice(form: FormData, shown: boolean, saved?: boolean): { canDelegate?: boolean } {
+  const ticked = form.has('canDelegate');
+  return typeof saved === 'boolean' || ticked !== shown ? { canDelegate: ticked } : {};
 }
 function AddEmployee({ providers: knownProviders, onClose, onCreated, project }: any) {
   // Sign-in may have changed since the app loaded, for example during setup. Check again.
@@ -4330,7 +4341,7 @@ function AddEmployee({ providers: knownProviders, onClose, onCreated, project }:
                     harness,
                     model: f.get('model'),
                     instructions: f.get('instructions'),
-                    canDelegate: f.has('canDelegate'),
+                    ...delegationChoice(f, !!project),
                   });
                 // Added from a project's +: it joins that project and shares its folder.
                 if (project)
@@ -4410,7 +4421,7 @@ function AddEmployee({ providers: knownProviders, onClose, onCreated, project }:
               Instructions
               <textarea name="instructions" rows={3} placeholder="How should this employee work?" key={'i' + template?.id} defaultValue={template?.instructions} />
             </label>
-            <DelegationField />
+            <DelegationField enabled={!!project} />
           </form>
         )}
         {(creating || created.current) && (
@@ -4492,7 +4503,8 @@ function EditEmployee({ employee: e, providers, humans, onClose, done, onManage 
         onSubmit={async (event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
-          const data = { ...Object.fromEntries(form), canDelegate: form.has('canDelegate') };
+          const { canDelegate: _box, ...fields } = Object.fromEntries(form);
+          const data = { ...fields, ...delegationChoice(form, !!e.delegatesToAnyone, e.canDelegate) };
           setSaving(true);
           setError('');
           try {
@@ -4553,7 +4565,7 @@ function EditEmployee({ employee: e, providers, humans, onClose, done, onManage 
           Instructions
           <textarea name="instructions" defaultValue={e.instructions} rows={5} />
         </label>
-        <DelegationField enabled={e.canDelegate} />
+        <DelegationField enabled={!!e.delegatesToAnyone} />
         <fieldset>
           <legend>Who can work with this employee</legend>
           <p className="caption">
