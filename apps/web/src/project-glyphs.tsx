@@ -2,7 +2,7 @@ import React from 'react';
 
 // Small line drawings in the same hand as the workspace's doorway mark: a 1.4px
 // square-capped line, a faint ground line, a faint fill and one solid pixel.
-// They take the colour of their text, so they suit both themes without new colours.
+// They take the color of their text, so they suit both themes without new colors.
 
 type GlyphProps = { size?: number; className?: string };
 

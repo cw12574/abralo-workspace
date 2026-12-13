@@ -190,7 +190,7 @@ export class CodexAdapter implements Adapter {
       cursor = page.nextCursor || undefined;
       if (cursor && cursors.has(cursor)) throw new Error('Codex returned a repeated model page.');
       if (cursor) cursors.add(cursor);
-      if (cursors.size > 100) throw new Error('Codex model catalogue exceeded its page limit.');
+      if (cursors.size > 100) throw new Error('Codex model catalog exceeded its page limit.');
     } while (cursor);
     return [...new Map(all.map(m => [m.id, m])).values()];
   }

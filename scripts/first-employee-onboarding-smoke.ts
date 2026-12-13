@@ -60,7 +60,7 @@ try {
       await start.click();
       await expect(page.getByRole('button', { name: 'Inbox Helper', exact: true })).toBeVisible();
       const composer = page.getByRole('textbox', { name: 'Message', exact: true });
-      await expect(composer).toHaveValue(/summarise the emails that need me/);
+      await expect(composer).toHaveValue(/summarize the emails that need me/);
       const employee = store.all('SELECT data FROM employees').map((r) => JSON.parse(r.data));
       expect(employee).toHaveLength(1);
       expect(employee[0]).toMatchObject({ name: 'Inbox Helper', role: 'Keeps on top of email', harness: 'codex', canDelegate: false });

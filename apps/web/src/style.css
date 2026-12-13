@@ -3935,7 +3935,7 @@ dialog form > button {
    One grid for every row: a 9px marker column, then the text. Summary rows and
    step rows share it, so markers stack in a single column and every label
    starts on the same edge. The connecting rail is drawn per step, from one
-   marker's centre to the next, so it only ever joins rows: never above the
+   marker's center to the next, so it only ever joins rows: never above the
    first, never below the last, and not at all for a lone step. */
 /* A message that ends on its steps ends there; the message padding is the gap. */
 .message-content > .tool-group:last-child {

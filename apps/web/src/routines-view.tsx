@@ -53,7 +53,7 @@ export function RoutinesView({ workspace, onAsk }: { workspace: any; onAsk?: () 
   return (
     <div className="routines">
       <p className="quiet">
-        Ask an agent in chat, for example “Every weekday at 8:00, summarise my email” or “Tell me when
+        Ask an agent in chat, for example “Every weekday at 8:00, summarize my email” or “Tell me when
         this page changes”. They run while Abralo is open on this computer and it is awake. A missed
         run happens once when you return.
       </p>
