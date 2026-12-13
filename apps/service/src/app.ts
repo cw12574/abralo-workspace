@@ -1190,7 +1190,7 @@ if ($selected) { [Console]::WriteLine($selected) }
       .object({ name: z.string().trim().min(1).max(80), shareAgents: z.boolean().default(false) })
       .parse(req.body);
     if (store.one("SELECT 1 FROM humans WHERE lower(name)=lower(?) AND role<>'removed'", b.name))
-      throw new ApiError(409, 'Someone here already has that name. Add a surname or initial.');
+      throw new ApiError(409, 'Someone here already has that name. Add a last name or initial.');
     const id = uid();
     // No password: a teammate can only come in through their own link.
     store.run('INSERT INTO humans VALUES(?,?,?,?,?)', id, b.name, 'member', null, now());
