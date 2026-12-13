@@ -39,23 +39,24 @@ async function setup(reply: (call: { url: string; init: RequestInit }) => Respon
       'INSERT INTO runs(id,conversation_id,user_id,employee_id,message_id,response_id,state,created_at,updated_at,context_key) VALUES(?,?,?,?,?,?,?,?,?,?)',
       uid(), agent.dmId, owner.id, agent.id, uid(), uid(), state, new Date().toISOString(), new Date().toISOString(), uid(),
     );
-  return { s, owner, agent, calls, api: as(owner.id), as, finishReply };
+  const card = '/founder-contact?conversation=' + agent.dmId;
+  return { s, owner, agent, calls, api: as(owner.id), as, finishReply, card };
 }
 
 it('waits for the first finished agent reply before offering the card', async () => {
-  const { api, finishReply } = await setup();
-  expect((await api('GET', '/founder-contact')).body).toEqual({ state: 'new', show: false });
+  const { api, finishReply, card } = await setup();
+  expect((await api('GET', card)).body).toEqual({ state: 'new', show: false });
   finishReply('running');
-  expect((await api('GET', '/founder-contact')).body.show).toBe(false);
+  expect((await api('GET', card)).body.show).toBe(false);
   finishReply('completed');
-  expect((await api('GET', '/founder-contact')).body).toEqual({ state: 'new', show: true });
+  expect((await api('GET', card)).body).toEqual({ state: 'new', show: true });
 });
 
 it('sends only when asked: the email and what they wrote, from the service, with no Origin header', async () => {
-  const { api, calls, finishReply } = await setup();
+  const { api, calls, finishReply, card } = await setup();
   finishReply();
   // Looking at the card and opening Settings send nothing anywhere.
-  await api('GET', '/founder-contact');
+  await api('GET', card);
   await api('GET', '/workspace');
   expect(calls).toHaveLength(0);
 
@@ -73,24 +74,24 @@ it('sends only when asked: the email and what they wrote, from the service, with
     source: 'app',
   });
   // Once sent, the card never comes back.
-  expect((await api('GET', '/founder-contact')).body).toEqual({ state: 'sent', show: false });
+  expect((await api('GET', card)).body).toEqual({ state: 'sent', show: false });
 });
 
 it('never shows again once dismissed, and dismissing sends nothing', async () => {
-  const { api, calls, finishReply } = await setup();
+  const { api, calls, finishReply, card } = await setup();
   finishReply();
   expect((await api('POST', '/founder-contact/dismiss', {})).body).toEqual({ state: 'dismissed' });
   finishReply();
-  expect((await api('GET', '/founder-contact')).body).toEqual({ state: 'dismissed', show: false });
+  expect((await api('GET', card)).body).toEqual({ state: 'dismissed', show: false });
   expect(calls).toHaveLength(0);
   // The permanent entry in Settings still works afterwards.
   expect((await api('POST', '/founder-contact', { email: 'sam@example.com' })).status).toBe(200);
   expect(JSON.parse(String(calls[0].init.body))).toEqual({ email: 'sam@example.com', project: '', source: 'app' });
 });
 
-it('explains a bad email, a rate limit and no connection, and lets them try again', async () => {
-  let next: () => Response = () => new Response('{}', { status: 400 });
-  const { api, calls, finishReply } = await setup(() => next());
+it('explains a bad email, a rate limit, a site fault and no connection, and lets them try again', async () => {
+  let next: () => Response = () => Response.json({ error: 'Enter a valid email address' }, { status: 400 });
+  const { api, calls, finishReply, card } = await setup(() => next());
   finishReply();
   // Obviously wrong addresses never leave the computer.
   const local = await api('POST', '/founder-contact', { email: 'not-an-email' });
@@ -100,6 +101,15 @@ it('explains a bad email, a rate limit and no connection, and lets them try agai
   const invalid = await api('POST', '/founder-contact', { email: 'sam@example.co' });
   expect(invalid.status).toBe(400);
   expect(invalid.body.error).toMatch(/doesn’t look right/);
+  // A 400 that isn't about the address is the site's fault, not theirs.
+  next = () => Response.json({ error: 'Invalid request body' }, { status: 400 });
+  const body = await api('POST', '/founder-contact', { email: 'sam@example.com' });
+  expect(body.status).toBe(502);
+  expect(body.body.error).toMatch(/couldn’t take your message.*chris@abralo.com/);
+  next = () => new Response('Payload too large', { status: 413 });
+  expect((await api('POST', '/founder-contact', { email: 'sam@example.com' })).body.error).toMatch(/too long/);
+  next = () => Response.json({ error: 'Email delivery is not configured yet' }, { status: 503 });
+  expect((await api('POST', '/founder-contact', { email: 'sam@example.com' })).status).toBe(502);
   next = () => new Response('{}', { status: 429 });
   const limited = await api('POST', '/founder-contact', { email: 'sam@example.com' });
   expect(limited.status).toBe(429);
@@ -110,13 +120,13 @@ it('explains a bad email, a rate limit and no connection, and lets them try agai
   const offline = await api('POST', '/founder-contact', { email: 'sam@example.com' });
   expect(offline.status).toBe(503);
   expect(offline.body.error).toMatch(/Couldn’t reach abralo.com/);
-  expect((await api('GET', '/founder-contact')).body).toEqual({ state: 'new', show: true });
+  expect((await api('GET', card)).body).toEqual({ state: 'new', show: true });
   next = () => Response.json({ ok: true });
   expect((await api('POST', '/founder-contact', { email: 'sam@example.com' })).status).toBe(200);
 });
 
-it('only offers the card to the person who installed Abralo', async () => {
-  const { s, as, finishReply, owner, agent } = await setup();
+it('only lets the person who installed Abralo see, send or dismiss it', async () => {
+  const { s, as, finishReply, owner, agent, calls, card } = await setup();
   finishReply();
   const member = uid();
   s.run('INSERT INTO humans VALUES(?,?,?,?,?)', member, 'Lee', 'member', null, new Date().toISOString());
@@ -124,6 +134,29 @@ it('only offers the card to the person who installed Abralo', async () => {
     'INSERT INTO runs(id,conversation_id,user_id,employee_id,message_id,response_id,state,created_at,updated_at,context_key) VALUES(?,?,?,?,?,?,?,?,?,?)',
     uid(), agent.dmId, member, agent.id, uid(), uid(), 'completed', new Date().toISOString(), new Date().toISOString(), uid(),
   );
-  expect((await as(member)('GET', '/founder-contact')).body.show).toBe(false);
-  expect((await as(owner.id)('GET', '/founder-contact')).body.show).toBe(true);
+  const lee = as(member);
+  expect((await lee('GET', card)).body.show).toBe(false);
+  expect((await lee('POST', '/founder-contact', { email: 'lee@example.com' })).status).toBe(403);
+  expect((await lee('POST', '/founder-contact/dismiss', {})).status).toBe(403);
+  expect(calls).toHaveLength(0);
+  expect((await as(owner.id)('GET', card)).body.show).toBe(true);
+  // A teammate doesn't get the Settings entry either.
+  const page = await lee('GET', '/founder-contact');
+  expect(page.body).toEqual({ state: 'new', show: false });
+});
+
+it('appears in one conversation only', async () => {
+  const { s, api, owner, agent, finishReply, card } = await setup();
+  const other = s.createEmployee(owner.id, { name: 'Rowan', role: 'Design', harness: 'codex' });
+  // No conversation named: never shown (the Settings entry asks this way).
+  finishReply();
+  expect((await api('GET', '/founder-contact')).body.show).toBe(false);
+  expect((await api('GET', card)).body.show).toBe(true);
+  s.run(
+    'INSERT INTO runs(id,conversation_id,user_id,employee_id,message_id,response_id,state,created_at,updated_at,context_key) VALUES(?,?,?,?,?,?,?,?,?,?)',
+    uid(), other.dmId, owner.id, other.id, uid(), uid(), 'completed', new Date().toISOString(), new Date().toISOString(), uid(),
+  );
+  expect((await api('GET', '/founder-contact?conversation=' + other.dmId)).body.show).toBe(false);
+  expect((await api('GET', card)).body.show).toBe(true);
+  expect(agent.dmId).not.toBe(other.dmId);
 });

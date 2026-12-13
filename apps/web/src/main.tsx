@@ -87,7 +87,7 @@ import { ensureBrowserNotificationSubscription } from './browser-push';
 import { PhoneAlertsPrompt, PhoneSettings, installPhoneViewport, installTouchReveal, onPhone } from './phone-settings';
 import { DictateButton } from './dictation';
 import { FriendJoin, FriendRequests, FriendsInvite, takeJoinCode } from './friends';
-import { FounderCard, FounderDialog } from './founder';
+import { FounderCard, FounderDialog, FounderSettings } from './founder';
 import { AgentBrowser } from './agent-browser';
 import { ActivityStep } from './activity-step';
 import { CodeBlock } from './code-block';
@@ -2812,8 +2812,8 @@ function Chat({
           )}
           <AgentBrowser conversationId={id} />
           <FriendRequests conversationId={id} fail={fail} />
-          {employee && (
-            <FounderCard settled={latestRun?.state === 'completed'} />
+          {employee && !threadId && (
+            <FounderCard conversationId={id} settled={latestRun?.state === 'completed'} />
           )}
           {decisions.map((d) => (
             <Decision key={d.id} decision={d} fail={fail} />
@@ -6896,18 +6896,7 @@ function SettingsPanel({ workspace: w, onAddAgent, onFounder, onClose, refresh, 
                 )}
               </section>
               {w.user.role === 'owner' && <UpdatePreparationStatus />}
-              <section className="settings-section settings-founder">
-                <h3>Talk to the founder</h3>
-                <p className="caption">
-                  Want help setting up your team, or to say what’s missing? Leave your email and
-                  Chris, who built Abralo, will reply personally.
-                </p>
-                <div>
-                  <button type="button" className="secondary" onClick={onFounder}>
-                    Write to Chris
-                  </button>
-                </div>
-              </section>
+              {w.user.role === 'owner' && <FounderSettings onOpen={onFounder} />}
               <button
                 type="button"
                 className="quiet-button settings-signout"

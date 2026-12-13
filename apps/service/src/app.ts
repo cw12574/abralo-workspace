@@ -1780,9 +1780,12 @@ if ($selected) { [Console]::WriteLine($selected) }
   awakeTimer.unref();
   // Talk to the founder: opt-in only; nothing is sent until the person presses Send.
   const founder = new FounderContact(store, options.founderContact);
-  app.get('/api/founder-contact', async (req) => founder.status(user(req)));
-  app.post('/api/founder-contact/dismiss', async (req) => founder.dismiss(user(req).id));
-  app.post('/api/founder-contact', async (req) => founder.send(user(req).id, req.body));
+  // Only the person who installed Abralo is offered it or can send it.
+  app.get('/api/founder-contact', async (req) =>
+    founder.status(user(req), String((req.query as any)?.conversation || '') || undefined),
+  );
+  app.post('/api/founder-contact/dismiss', async (req) => founder.dismiss(owner(req).id));
+  app.post('/api/founder-contact', async (req) => founder.send(owner(req).id, req.body));
   app.get('/api/phones', async (req) => {
     const u = owner(req);
     return {

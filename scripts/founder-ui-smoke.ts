@@ -34,6 +34,7 @@ async function workspace(name: string) {
   store.set('workspace.onboarded', true);
   store.set('notifications.' + owner.id, { enabled: false, sound: false, privatePreview: false });
   const agent = store.createEmployee(owner.id, { name: 'Ada', role: 'Engineering', harness: 'codex', model: '', cwd: '', instructions: '' });
+  store.createEmployee(owner.id, { name: 'Rowan', role: 'Design', harness: 'codex', model: '', cwd: '', instructions: '' });
   const { app, supervisor } = await createApp(store, { staticRoot: resolve('dist/web'), founderContact: { url: siteUrl } });
   supervisor.adapters.codex = {
     info: async () => ({ harness: 'codex', installed: true, authenticated: true, version: 'x', detail: '' }) as any,
@@ -78,11 +79,12 @@ await expect(page.getByText('Ask a question or give them something to work on.')
 await expect(card(page)).toHaveCount(0);
 await ask(page);
 await expect(card(page)).toBeVisible({ timeout: 10000 });
-await expect(card(page)).toContainText('I’m Chris, I built Abralo.');
+await expect(card(page)).toContainText('I’m Chris, I built Abralo. I read every note.');
+await expect(card(page)).toContainText('Email chris@abralo.com any time to have it deleted.');
 await card(page).scrollIntoViewIfNeeded();
 await shot(page, '1-card-light');
 await card(page).getByLabel('Your email').fill('sam@example.com');
-await card(page).getByLabel(/What are you using Abralo for/).fill('Running a two-person design studio');
+await card(page).getByLabel(/What are you building/).fill('Running a two-person design studio');
 await shot(page, '2-card-filled-light');
 expect(received).toHaveLength(0);
 await card(page).getByRole('button', { name: 'Send to Chris' }).click();
@@ -92,6 +94,17 @@ expect(received).toEqual([{ body: { email: 'sam@example.com', project: 'Running 
 await page.reload();
 await expect(page.getByText('the README covers setup well')).toBeVisible({ timeout: 20000 });
 await expect(card(page)).toHaveCount(0);
+// Settings remembers it went; writing again is a deliberate second step.
+await page.getByRole('button', { name: 'Workspace settings' }).click();
+await expect(page.getByText('You’ve written to Chris.')).toBeVisible();
+await page.getByRole('button', { name: 'Write to Chris again' }).click();
+const again = page.getByRole('dialog').filter({ hasText: 'Talk to the founder' });
+await expect(again).toContainText('You’ve already written to Chris.');
+await expect(again.getByLabel('Your email')).toHaveCount(0);
+await shot(page, '3b-settings-already-sent-light');
+await again.getByRole('button', { name: 'Write another note' }).click();
+await expect(again.getByLabel('Your email')).toBeVisible();
+expect(received).toHaveLength(1);
 
 // ----------------------------------------------- 2. dark, phone, and dismissed for good
 const second = await workspace('dismiss');
@@ -104,7 +117,14 @@ const phone = await open(second, 'light', true);
 await expect(card(phone)).toBeVisible({ timeout: 20000 });
 await card(phone).scrollIntoViewIfNeeded();
 await shot(phone, '5-card-phone');
-await card(page).getByRole('button', { name: 'No thanks' }).last().click();
+// It belongs to Ada's conversation only, even after Rowan replies too.
+await page.getByRole('navigation').getByText('Rowan', { exact: true }).click();
+await ask(page);
+await page.waitForTimeout(1500);
+await expect(card(page)).toHaveCount(0);
+await page.getByRole('navigation').getByText('Ada', { exact: true }).click();
+await expect(card(page)).toBeVisible({ timeout: 10000 });
+await card(page).getByRole('button', { name: 'No thanks' }).click();
 await expect(card(page)).toHaveCount(0);
 await page.reload();
 await expect(page.getByText('the README covers setup well')).toBeVisible({ timeout: 20000 });

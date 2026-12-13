@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { X } from 'lucide-react';
 import { api } from './api';
 import { Modal } from './primitives';
@@ -33,7 +33,27 @@ export function LetterAtTheDoor({ size = 48 }: { size?: number }) {
 }
 
 const PITCH =
-  'I’m Chris, I built Abralo. Want help setting up your team, or to tell me what’s missing? Leave your email and I’ll reply personally.';
+  'I’m Chris, I built Abralo. I read every note. Tell me what you’re building or what’s missing, and I’ll reply personally.';
+const PRIVACY =
+  'Sent to abralo.com only when you press Send: just your email and this note. Chris uses it only to reply to you. Email chris@abralo.com any time to have it deleted.';
+
+/**
+ * One state for every place the card or the Settings entry appears, so closing
+ * or sending in one is seen in all of them.
+ */
+type Founder = { state: 'new' | 'dismissed' | 'sent'; closed: boolean; justSent: boolean };
+let founder: Founder = { state: 'new', closed: false, justSent: false };
+const listeners = new Set<() => void>();
+const setFounder = (next: Partial<Founder>) => {
+  founder = { ...founder, ...next };
+  for (const l of listeners) l();
+};
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
+export const useFounder = () => useSyncExternalStore(subscribe, () => founder);
+const sent = () => setFounder({ state: 'sent', justSent: true });
 
 /** The form itself; nothing is sent until Send is pressed. */
 export function FounderForm({ onSent, autoFocus = false }: { onSent: () => void; autoFocus?: boolean }) {
@@ -77,8 +97,8 @@ export function FounderForm({ onSent, autoFocus = false }: { onSent: () => void;
       </div>
       <input
         maxLength={2000}
-        aria-label="What are you using Abralo for? Optional"
-        placeholder="What are you using Abralo for? (optional)"
+        aria-label="What are you building? Optional"
+        placeholder="What are you building? (optional)"
         value={project}
         onChange={(e) => setProject(e.target.value)}
       />
@@ -87,7 +107,7 @@ export function FounderForm({ onSent, autoFocus = false }: { onSent: () => void;
           {error}
         </p>
       )}
-      <p className="caption founder-privacy">Only sent when you press Send: your email and what you write here.</p>
+      <p className="caption founder-privacy">{PRIVACY}</p>
     </form>
   );
 }
@@ -101,41 +121,42 @@ function Thanks() {
 }
 
 /**
- * Shown once, at the end of a conversation, after an agent's first reply has
+ * Shown at the end of one conversation, after an agent's first reply there has
  * finished. Dismissing it hides it for good.
  */
-export function FounderCard({ settled }: { settled: boolean }) {
-  const [show, setShow] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [closed, setClosed] = useState(false);
+export function FounderCard({ conversationId, settled }: { conversationId: string; settled: boolean }) {
+  const [offered, setOffered] = useState(false);
+  const { state, closed, justSent } = useFounder();
   useEffect(() => {
-    if (!settled || show || closed) return;
+    if (!settled || offered || closed || state !== 'new') return;
     let live = true;
-    void api('/founder-contact')
-      .then((r) => live && r.show && setShow(true))
+    void api('/founder-contact?conversation=' + encodeURIComponent(conversationId))
+      .then((r) => live && r.show && setOffered(true))
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [settled]);
-  if (!show || closed) return null;
+  }, [settled, conversationId]);
+  if (!offered || closed || (state !== 'new' && !justSent)) return null;
   const dismiss = () => {
-    setClosed(true);
-    if (!sent) void api('/founder-contact/dismiss', {}).catch(() => {});
+    if (state === 'new') {
+      setFounder({ state: 'dismissed', closed: true });
+      void api('/founder-contact/dismiss', {}).catch(() => {});
+    } else setFounder({ closed: true });
   };
   return (
     <section className="founder-card" aria-label="A note from Abralo’s founder">
-      <button type="button" className="founder-close" aria-label={sent ? 'Close' : 'No thanks'} title={sent ? 'Close' : 'No thanks'} onClick={dismiss}>
+      <button type="button" className="founder-close" aria-label={justSent ? 'Close' : 'No thanks'} title={justSent ? 'Close' : 'No thanks'} onClick={dismiss}>
         <X size={15} />
       </button>
       <LetterAtTheDoor />
       <div className="founder-body">
-        {sent ? (
+        {justSent ? (
           <Thanks />
         ) : (
           <>
             <p className="founder-pitch">{PITCH}</p>
-            <FounderForm onSent={() => setSent(true)} />
+            <FounderForm onSent={sent} />
           </>
         )}
       </div>
@@ -143,14 +164,44 @@ export function FounderCard({ settled }: { settled: boolean }) {
   );
 }
 
-/** The permanent way in, from Settings. */
+/** The permanent way in, from Settings. Only the workspace's owner sees it. */
+export function FounderSettings({ onOpen }: { onOpen: () => void }) {
+  const { state } = useFounder();
+  useEffect(() => {
+    void api('/founder-contact')
+      .then((r) => setFounder({ state: r.state }))
+      .catch(() => {});
+  }, []);
+  return (
+    <section className="settings-section settings-founder">
+      <h3>Talk to the founder</h3>
+      {state === 'sent' ? (
+        <p className="caption">You’ve written to Chris. He’ll reply to the email you gave.</p>
+      ) : (
+        <p className="caption">
+          Tell Chris, who built Abralo, what you’re building or what’s missing. He reads every note and
+          replies personally.
+        </p>
+      )}
+      <div>
+        <button type="button" className="secondary" onClick={onOpen}>
+          {state === 'sent' ? 'Write to Chris again' : 'Write to Chris'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function FounderDialog({ onClose }: { onClose: () => void }) {
-  const [sent, setSent] = useState(false);
+  const [done, setDone] = useState(false);
+  const { state } = useFounder();
+  // Writing again after a note has gone is a deliberate second step.
+  const [again, setAgain] = useState(false);
   return (
     <Modal title="Talk to the founder" onClose={onClose} className="founder-dialog">
       <div className="founder-dialog-body">
         <LetterAtTheDoor size={64} />
-        {sent ? (
+        {done ? (
           <>
             <Thanks />
             <div className="ui-actions">
@@ -159,10 +210,28 @@ export function FounderDialog({ onClose }: { onClose: () => void }) {
               </button>
             </div>
           </>
+        ) : state === 'sent' && !again ? (
+          <>
+            <p className="founder-pitch">You’ve already written to Chris. He’ll reply to the email you gave.</p>
+            <div className="ui-actions">
+              <button className="secondary" onClick={onClose}>
+                Close
+              </button>
+              <button className="primary" onClick={() => setAgain(true)}>
+                Write another note
+              </button>
+            </div>
+          </>
         ) : (
           <>
             <p className="founder-pitch">{PITCH}</p>
-            <FounderForm autoFocus onSent={() => setSent(true)} />
+            <FounderForm
+              autoFocus
+              onSent={() => {
+                setDone(true);
+                setFounder({ state: 'sent' });
+              }}
+            />
           </>
         )}
       </div>
