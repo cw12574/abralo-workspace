@@ -1,6 +1,7 @@
 import { ProviderUpdates } from './provider-updates.js';
 import { Friends, type FriendsOptions } from './friends.js';
 import { Phones, remoteBlocked, type PhonesOptions } from './phones.js';
+import { FounderContact } from './founder-contact.js';
 import { KeepAwake } from './keep-awake.js';
 import { Keys, type KeysOptions } from './keys.js';
 import {
@@ -61,7 +62,7 @@ import type { GitHubRepos } from './github-repos.js';
 import { APP_VERSION } from './version.js';
 export async function createApp(
   store: Store,
-  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig; friends?: FriendsOptions; keys?: KeysOptions; phones?: Partial<PhonesOptions>; github?: GitHubRepos } = {},
+  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig; friends?: FriendsOptions; keys?: KeysOptions; phones?: Partial<PhonesOptions>; github?: GitHubRepos; founderContact?: { url?: string; fetch?: typeof fetch } } = {},
 ) {
   const app = Fastify({ logger: false, bodyLimit: 200000, trustProxy: false });
   const canonicalDataDirectory = realpathSync(store.dir);
@@ -1777,6 +1778,11 @@ if ($selected) { [Console]::WriteLine($selected) }
     }
   }, 10000);
   awakeTimer.unref();
+  // Talk to the founder: opt-in only; nothing is sent until the person presses Send.
+  const founder = new FounderContact(store, options.founderContact);
+  app.get('/api/founder-contact', async (req) => founder.status(user(req)));
+  app.post('/api/founder-contact/dismiss', async (req) => founder.dismiss(user(req).id));
+  app.post('/api/founder-contact', async (req) => founder.send(user(req).id, req.body));
   app.get('/api/phones', async (req) => {
     const u = owner(req);
     return {

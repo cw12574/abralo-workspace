@@ -87,6 +87,7 @@ import { ensureBrowserNotificationSubscription } from './browser-push';
 import { PhoneAlertsPrompt, PhoneSettings, installPhoneViewport, installTouchReveal, onPhone } from './phone-settings';
 import { DictateButton } from './dictation';
 import { FriendJoin, FriendRequests, FriendsInvite, takeJoinCode } from './friends';
+import { FounderCard, FounderDialog } from './founder';
 import { AgentBrowser } from './agent-browser';
 import { ActivityStep } from './activity-step';
 import { CodeBlock } from './code-block';
@@ -1630,6 +1631,7 @@ function App() {
           }}
         />
       )}
+      {modal === 'founder' && <FounderDialog onClose={() => setModal('')} />}
       {modal === 'employee' && (
         <AddEmployee
           project={projects.find((p) => p.id === addTo)}
@@ -1664,6 +1666,7 @@ function App() {
         <SettingsPanel
           workspace={workspace}
           onAddAgent={() => setModal('employee')}
+          onFounder={() => setModal('founder')}
           initialTab={modal === 'model-settings' ? 'accounts' : modal === 'phone-settings' ? 'phone' : 'general'}
           onClose={() => setModal('')}
           refresh={refresh}
@@ -2809,6 +2812,9 @@ function Chat({
           )}
           <AgentBrowser conversationId={id} />
           <FriendRequests conversationId={id} fail={fail} />
+          {employee && (
+            <FounderCard settled={latestRun?.state === 'completed'} />
+          )}
           {decisions.map((d) => (
             <Decision key={d.id} decision={d} fail={fail} />
           ))}
@@ -6690,7 +6696,7 @@ function UpdatePreparationStatus() {
   </section>;
 }
 
-function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySource, fail, initialTab = 'general' }: any) {
+function SettingsPanel({ workspace: w, onAddAgent, onFounder, onClose, refresh, onMemorySource, fail, initialTab = 'general' }: any) {
   const [notificationStatus, setNotificationStatus] = useState('');
   const [notificationInfo, setNotificationInfo] = useState<any>(null);
   const [startup, setStartup] = useState<any>(null);
@@ -6890,6 +6896,18 @@ function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySou
                 )}
               </section>
               {w.user.role === 'owner' && <UpdatePreparationStatus />}
+              <section className="settings-section settings-founder">
+                <h3>Talk to the founder</h3>
+                <p className="caption">
+                  Want help setting up your team, or to say what’s missing? Leave your email and
+                  Chris, who built Abralo, will reply personally.
+                </p>
+                <div>
+                  <button type="button" className="secondary" onClick={onFounder}>
+                    Write to Chris
+                  </button>
+                </div>
+              </section>
               <button
                 type="button"
                 className="quiet-button settings-signout"
