@@ -61,8 +61,8 @@ import './style.css';
 import { WorkspaceMark, AgentNavigationRow } from './employee-navigation';
 import { EmployeeList } from './employee-list';
 import { Avatar, Modal } from './primitives';
-import { OrganisationGlyph, ProjectGlyph } from './project-glyphs';
-import { OrganisationView } from './organisation';
+import { OrganizationGlyph, ProjectGlyph } from './project-glyphs';
+import { OrganizationView } from './organization';
 import { reconcileEmployeeOrder } from './employee-order';
 import {
   NewProject,
@@ -374,7 +374,7 @@ function App() {
         '',
     ),
     [view, setView] = useState(
-      ['connections', 'usage', 'project', 'organisation'].includes(localStorage.getItem('active-view') || '')
+      ['connections', 'usage', 'project', 'organization'].includes(localStorage.getItem('active-view') || '')
         ? localStorage.getItem('active-view')!
         : 'chat',
     ),
@@ -521,8 +521,8 @@ function App() {
         ? 'Connections'
         : view === 'usage'
           ? 'Usage'
-          : view === 'organisation'
-            ? 'Organisation'
+          : view === 'organization'
+            ? 'Organization'
             : employee?.name || conversation?.name || 'Workspace';
     const unread = workspace.conversations.reduce(
       (total: number, conversation: { unread: number }) => total + conversation.unread,
@@ -774,11 +774,11 @@ function App() {
     setView('project');
     setMobile(false);
   };
-  const openOrganisation = () => {
+  const openOrganization = () => {
     setPreview(null);
     setPanelExpanded(false);
     setThread(null);
-    setView('organisation');
+    setView('organization');
     setMobile(false);
   };
   async function openMessage(messageId: string) {
@@ -1027,12 +1027,12 @@ function App() {
         </button>
         <nav>
           <button
-            className={`nav-row nav-organisation${view === 'organisation' ? ' selected' : ''}`}
-            aria-current={view === 'organisation' ? 'page' : undefined}
-            onClick={openOrganisation}
+            className={`nav-row nav-organization${view === 'organization' ? ' selected' : ''}`}
+            aria-current={view === 'organization' ? 'page' : undefined}
+            onClick={openOrganization}
           >
-            <OrganisationGlyph size={16} />
-            <span>Organisation</span>
+            <OrganizationGlyph size={16} />
+            <span>Organization</span>
           </button>
           {isOwner && (
             <div className="nav-title">
@@ -1322,11 +1322,11 @@ function App() {
                 <p>How much room your team has.</p>
               </div>
             </>
-          ) : view === 'organisation' ? (
+          ) : view === 'organization' ? (
             <>
-              <OrganisationGlyph size={20} />
+              <OrganizationGlyph size={20} />
               <div>
-                <h1>Organisation</h1>
+                <h1>Organization</h1>
                 <p>Everyone’s work, and what needs you.</p>
               </div>
             </>
@@ -1453,9 +1453,9 @@ function App() {
             avatar={(id: string, name: string) => <Avatar id={id} name={name} size={24} />}
             onOpenConnections={() => setView('connections')}
           />
-        ) : view === 'organisation' ? (
+        ) : view === 'organization' ? (
           <div className="org-view">
-            <OrganisationView
+            <OrganizationView
               projects={projects}
               order={reconcileEmployeeOrder(
                 workspace.employees.map((e: Employee) => e.id),

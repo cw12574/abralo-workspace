@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { Avatar } from './primitives';
-import { HandoffGlyph, OrganisationGlyph } from './project-glyphs';
+import { HandoffGlyph, OrganizationGlyph } from './project-glyphs';
 import { ProjectMark, type Project } from './projects';
-import './organisation.css';
+import './organization.css';
 
-// The organisation at a glance: what needs you, what finished while you were away,
+// The organization at a glance: what needs you, what finished while you were away,
 // who handed work to whom, and what every employee is doing. All of it is read from
 // what already happened; nothing here is written by a model.
 
@@ -90,7 +90,7 @@ export function when(iso: string | null | undefined, now = Date.now()): string {
 const SAME_VISIT_MS = 30 * 60000;
 let lastVisit: { since: string; leftAt: number } | null = null;
 
-export function OrganisationView({
+export function OrganizationView({
   projects,
   order,
   onOpen,
@@ -112,7 +112,7 @@ export function OrganisationView({
     let visited = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = () =>
-      api('/organisation' + (since.current ? '?since=' + encodeURIComponent(since.current) : ''))
+      api('/organization' + (since.current ? '?since=' + encodeURIComponent(since.current) : ''))
         .then((next: Overview) => {
           if (!alive) return;
           setData(next);
@@ -120,7 +120,7 @@ export function OrganisationView({
           if (!since.current) since.current = next.since;
           if (!visited) {
             visited = true;
-            void api('/organisation/visited', {}).catch(() => {});
+            void api('/organization/visited', {}).catch(() => {});
           }
         })
         .catch((e) => alive && fail(e.message));
@@ -161,7 +161,7 @@ export function OrganisationView({
     return (
       <div className="org-page">
         <div className="org-empty">
-          <OrganisationGlyph size={40} />
+          <OrganizationGlyph size={40} />
           <h2>No employees yet</h2>
           <p className="caption">Add an employee or start a project, and their work shows up here.</p>
         </div>

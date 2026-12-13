@@ -67,10 +67,10 @@ export function IdeaGlyph(props: GlyphProps) {
 }
 
 /**
- * The organisation: two doorways side by side, the second set back, and one pixel
+ * The organization: two doorways side by side, the second set back, and one pixel
  * inside the first. The workspace's doorway, with company.
  */
-export function OrganisationGlyph(props: GlyphProps) {
+export function OrganizationGlyph(props: GlyphProps) {
   return (
     <Glyph {...props}>
       <path d="M2 13V3.5h5.4V13" fill="currentColor" fillOpacity=".09" stroke="currentColor" />

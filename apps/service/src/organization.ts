@@ -1,9 +1,9 @@
 import { Store, visibleMessageSql } from './store.js';
 import { waitingItems, type WaitingItem } from './attention.js';
 
-// The organisation overview: who is doing what, what needs the human, what finished
+// The organization overview: who is doing what, what needs the human, what finished
 // while they were away, and who handed work to whom. Everything here is read from
-// state the workspace already keeps; nothing is summarised by a model.
+// state the workspace already keeps; nothing is summarized by a model.
 
 const activeStates = ['accepted', 'dispatching', 'running', 'cancelling', 'provider_limited'];
 const askingStates = ['waiting_input', 'waiting_permission'];
@@ -87,11 +87,11 @@ function handoffState(run: any, outboxStatus: string | undefined): HandoffState 
 }
 
 export function lastVisit(store: Store, userId: string): string | null {
-  return store.setting('organisation.visited.' + userId, null);
+  return store.setting('organization.visited.' + userId, null);
 }
 
 export function markVisited(store: Store, userId: string, at = new Date().toISOString()) {
-  store.set('organisation.visited.' + userId, at);
+  store.set('organization.visited.' + userId, at);
   return { visitedAt: at };
 }
 
@@ -99,7 +99,7 @@ export function markVisited(store: Store, userId: string, at = new Date().toISOS
  * The overview for one person. `since` is when they last looked; without it, their last
  * visit to this screen, or a day ago on their first visit.
  */
-export function organisation(
+export function organization(
   store: Store,
   userId: string,
   isDismissed: (action: any) => boolean,
@@ -326,17 +326,17 @@ export function organisation(
   return { since: from, now: nowIso, waiting, employees, away, quietChecks, handoffs };
 }
 
-export function registerOrganisationRoutes(
+export function registerOrganizationRoutes(
   app: any,
   store: Store,
   user: (req: any) => { id: string },
   isDismissed: (action: any) => boolean,
 ) {
-  app.get('/api/organisation', async (req: any) => {
+  app.get('/api/organization', async (req: any) => {
     const since = typeof req.query?.since === 'string' && !Number.isNaN(Date.parse(req.query.since))
       ? new Date(req.query.since).toISOString()
       : null;
-    return organisation(store, user(req).id, isDismissed, since);
+    return organization(store, user(req).id, isDismissed, since);
   });
-  app.post('/api/organisation/visited', async (req: any) => markVisited(store, user(req).id));
+  app.post('/api/organization/visited', async (req: any) => markVisited(store, user(req).id));
 }

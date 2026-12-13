@@ -56,7 +56,7 @@ import { quotaForecasts } from './usage.js';
 import { createMaintenance, type MaintenanceConfig } from './maintenance.js';
 import { registerEmployeeOrderRoutes } from './employee-order.js';
 import { ProjectCreate, createProject, listProjects, registerProjectRoutes } from './projects.js';
-import { registerOrganisationRoutes } from './organisation.js';
+import { registerOrganizationRoutes } from './organization.js';
 import { ComputerUse } from './computer-use.js';
 import type { GitHubRepos } from './github-repos.js';
 import { APP_VERSION } from './version.js';
@@ -1697,7 +1697,7 @@ if ($selected) { [Console]::WriteLine($selected) }
   const dispatchTimer = setInterval(() => void supervisor.dispatch(), 5000);
   dispatchTimer.unref();
   registerEmployeeOrderRoutes(app, store);
-  registerOrganisationRoutes(app, store, user, (action) => broker.actions.isDismissed(action));
+  registerOrganizationRoutes(app, store, user, (action) => broker.actions.isDismissed(action));
   registerProjectRoutes(app, store, {
     owner,
     access,

@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { Store, uid, now } from '../apps/service/src/store.js';
 import { createApp } from '../apps/service/src/app.js';
 
-// The organisation overview with a realistic workspace: two projects and loose
+// The organization overview with a realistic workspace: two projects and loose
 // employees, three of them working (one on a hand-off), one asking for approval, a
 // connection to make, a routine that ran, and replies that finished while away.
 // Screens on a laptop and a phone, light and dark; every kind of row opens its conversation.
 process.env.WORKSPACE_HOST = 'fixture';
 delete process.env.WORKSPACE_MAINTENANCE_JOB;
-const out = process.env.ORGANISATION_EVIDENCE || 'evidence/organisation';
+const out = process.env.ORGANIZATION_EVIDENCE || 'evidence/organization';
 mkdirSync(out, { recursive: true });
 
 const store = new Store(mkdtempSync(join(tmpdir(), 'abralo-org-ui-')));
@@ -28,7 +28,7 @@ const researcher = hire('Support Researcher', 'Finds patterns in tickets');
 const marketing = hire('Marketing', 'Runs launches and growth');
 const inbox = hire('Inbox Helper', 'Sorts email');
 
-const { app, supervisor } = await createApp(store, { staticRoot: process.env.ORGANISATION_STATIC_ROOT });
+const { app, supervisor } = await createApp(store, { staticRoot: process.env.ORGANIZATION_STATIC_ROOT });
 const headers = { cookie: 'workspace=' + store.newSession(owner.id), 'x-workspace-request': '1' };
 for (const [name, team] of [
   ['Website', [engineer, designer, writer]],
@@ -99,7 +99,7 @@ store.run(
   "INSERT INTO connections VALUES(?,?,?,?,'awaiting_authorization',?)",
   uid(), owner.id, 'gmail', 'Gmail', JSON.stringify({ conversationId: lead.dmId, createdAt: ago(18), purpose: 'Send the drafted refund replies' }),
 );
-store.set('organisation.visited.' + owner.id, ago(2 * 60));
+store.set('organization.visited.' + owner.id, ago(2 * 60));
 
 // Now the live work: the engineer and writer get requests; marketing hands work to the designer.
 const send = (e: any, text: string) =>
@@ -146,14 +146,14 @@ try {
   ]) {
     const page = await browser.newPage({ viewport: { width, height } });
     page.on('pageerror', (e) => errors.push(e.message));
-    store.set('organisation.visited.' + owner.id, ago(2 * 60));
+    store.set('organization.visited.' + owner.id, ago(2 * 60));
     await page.context().addCookies([{ name: 'workspace', value: headers.cookie.slice('workspace='.length), url: address }]);
     await page.addInitScript(() => localStorage.setItem('active-view', 'chat'));
     await page.goto(address);
     const phone = width < 600;
     if (phone) await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('button', { name: 'Organisation' }).click();
-    await expect(page.getByRole('heading', { name: 'Organisation', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: 'Organization' }).click();
+    await expect(page.getByRole('heading', { name: 'Organization', level: 1 })).toBeVisible();
 
     // Waiting on you: the approval and the connection, nothing else.
     const waiting = page.locator('section', { has: page.getByRole('heading', { name: 'Waiting on you' }) }).locator('li');
@@ -181,8 +181,8 @@ try {
     await expect(person('Inbox Helper')).toContainText('Idle');
     await expect(person('Inbox Helper')).toContainText('Sorted 31 emails');
 
-    await shoot(page, 'organisation');
-    await shoot(page, 'organisation-full', true);
+    await shoot(page, 'organization');
+    await shoot(page, 'organization-full', true);
 
     // Every row opens its conversation.
     await waiting.filter({ hasText: 'git push' }).click();
@@ -190,11 +190,11 @@ try {
     if (phone) await page.getByRole('button', { name: 'Open navigation' }).click();
     if (phone) await page.waitForTimeout(300);
     if (phone) await shoot(page, 'sidebar');
-    await page.getByRole('button', { name: 'Organisation' }).click();
+    await page.getByRole('button', { name: 'Organization' }).click();
     await handoffs.filter({ hasText: 'Design the pricing page hero' }).click();
     await expect(page.locator('.conversation-header h1')).toHaveText('Website Designer');
     if (phone) await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('button', { name: 'Organisation' }).click();
+    await page.getByRole('button', { name: 'Organization' }).click();
     // Having visited, the list stays put while open and the next visit starts later.
     await expect(away.filter({ hasText: 'Morning numbers' })).toHaveCount(1);
     await person('Inbox Helper').click();
@@ -202,9 +202,9 @@ try {
     await page.close();
   }
   if (errors.length) throw new Error('Page errors: ' + errors.join('; '));
-  const visited = store.setting('organisation.visited.' + owner.id);
+  const visited = store.setting('organization.visited.' + owner.id);
   if (Date.parse(visited) < Date.now() - 5 * 60000) throw new Error('The visit was not recorded.');
-  console.log('Organisation UI checks passed. Screens in ' + out);
+  console.log('Organization UI checks passed. Screens in ' + out);
 } catch (e) {
   console.error(e);
   process.exitCode = 1;
