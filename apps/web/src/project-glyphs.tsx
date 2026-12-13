@@ -65,3 +65,29 @@ export function IdeaGlyph(props: GlyphProps) {
     </Glyph>
   );
 }
+
+/**
+ * The organisation: two doorways side by side, the second set back, and one pixel
+ * inside the first. The workspace's doorway, with company.
+ */
+export function OrganisationGlyph(props: GlyphProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M2 13V3.5h5.4V13" fill="currentColor" fillOpacity=".09" stroke="currentColor" />
+      <path d="M9.6 13V6.2H14V13" stroke="currentColor" />
+      <rect x="4.85" y="8.4" width="1.6" height="1.6" fill="currentColor" stroke="none" />
+      {ground}
+    </Glyph>
+  );
+}
+
+/** A hand-off: a short line from one point to another, ending in a square pixel. */
+export function HandoffGlyph(props: GlyphProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M2.6 8h7.6" stroke="currentColor" />
+      <path d="M7.6 5.2 10.4 8l-2.8 2.8" stroke="currentColor" strokeLinecap="butt" />
+      <rect x="12" y="7.1" width="1.8" height="1.8" fill="currentColor" stroke="none" />
+    </Glyph>
+  );
+}

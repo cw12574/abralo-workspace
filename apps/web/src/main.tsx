@@ -61,7 +61,9 @@ import './style.css';
 import { WorkspaceMark, AgentNavigationRow } from './employee-navigation';
 import { EmployeeList } from './employee-list';
 import { Avatar, Modal } from './primitives';
-import { ProjectGlyph } from './project-glyphs';
+import { OrganisationGlyph, ProjectGlyph } from './project-glyphs';
+import { OrganisationView } from './organisation';
+import { reconcileEmployeeOrder } from './employee-order';
 import {
   NewProject,
   ProjectGroup,
@@ -372,7 +374,7 @@ function App() {
         '',
     ),
     [view, setView] = useState(
-      ['connections', 'usage', 'project'].includes(localStorage.getItem('active-view') || '')
+      ['connections', 'usage', 'project', 'organisation'].includes(localStorage.getItem('active-view') || '')
         ? localStorage.getItem('active-view')!
         : 'chat',
     ),
@@ -519,7 +521,9 @@ function App() {
         ? 'Connections'
         : view === 'usage'
           ? 'Usage'
-          : employee?.name || conversation?.name || 'Workspace';
+          : view === 'organisation'
+            ? 'Organisation'
+            : employee?.name || conversation?.name || 'Workspace';
     const unread = workspace.conversations.reduce(
       (total: number, conversation: { unread: number }) => total + conversation.unread,
       0,
@@ -770,6 +774,13 @@ function App() {
     setView('project');
     setMobile(false);
   };
+  const openOrganisation = () => {
+    setPreview(null);
+    setPanelExpanded(false);
+    setThread(null);
+    setView('organisation');
+    setMobile(false);
+  };
   async function openMessage(messageId: string) {
     try {
       const message = await api('/messages/' + encodeURIComponent(messageId) + '?activity=summary');
@@ -1015,6 +1026,14 @@ function App() {
           <ChevronDown size={15} />
         </button>
         <nav>
+          <button
+            className={`nav-row nav-organisation${view === 'organisation' ? ' selected' : ''}`}
+            aria-current={view === 'organisation' ? 'page' : undefined}
+            onClick={openOrganisation}
+          >
+            <OrganisationGlyph size={16} />
+            <span>Organisation</span>
+          </button>
           {isOwner && (
             <div className="nav-title">
               <span>Projects</span>
@@ -1303,6 +1322,14 @@ function App() {
                 <p>How much room your team has.</p>
               </div>
             </>
+          ) : view === 'organisation' ? (
+            <>
+              <OrganisationGlyph size={20} />
+              <div>
+                <h1>Organisation</h1>
+                <p>Everyone’s work, and what needs you.</p>
+              </div>
+            </>
           ) : openedProject ? (
             <ProjectTitle
               project={openedProject}
@@ -1426,6 +1453,24 @@ function App() {
             avatar={(id: string, name: string) => <Avatar id={id} name={name} size={24} />}
             onOpenConnections={() => setView('connections')}
           />
+        ) : view === 'organisation' ? (
+          <div className="org-view">
+            <OrganisationView
+              projects={projects}
+              order={reconcileEmployeeOrder(
+                workspace.employees.map((e: Employee) => e.id),
+                (() => {
+                  try {
+                    return JSON.parse(localStorage.getItem(`employee-order:${workspace.user.id}`) || '[]');
+                  } catch {
+                    return [];
+                  }
+                })(),
+              )}
+              onOpen={(conversationId, threadId) => choose(conversationId, threadId || undefined)}
+              fail={setError}
+            />
+          </div>
         ) : view === 'project' ? (
           openedProject ? (
             <ProjectView

@@ -1,0 +1,297 @@
+/* The organisation overview: the project page's quiet sections and bordered lists,
+   with every row one click from the conversation it describes. */
+.org-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.org-page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--space-6) 28px 56px;
+  display: grid;
+  gap: var(--space-8);
+}
+.org-summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.org-section {
+  display: grid;
+  gap: var(--space-2);
+}
+.org-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.org-section h2 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.org-team-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.org-team-name .glyph {
+  color: var(--ink);
+}
+.org-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.org-list > li + li {
+  border-top: 1px solid var(--line);
+}
+.org-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 52px;
+  padding: 10px var(--space-4);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  justify-content: flex-start;
+  font-weight: 400;
+}
+.org-row:hover,
+.org-row:focus-visible {
+  background: color-mix(in srgb, var(--tint) 55%, transparent);
+}
+.org-row:focus-visible {
+  outline-offset: -2px;
+}
+.org-row .unread-dot {
+  margin: 0;
+  flex-shrink: 0;
+}
+.org-row-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.org-row-text strong {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.org-row-text small {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.org-avatar-gap {
+  width: 24px;
+  flex-shrink: 0;
+}
+/* A small word before a title: Approve, Routine, Hand-off. */
+.org-kind {
+  margin-right: 7px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+.org-waiting .org-kind {
+  color: var(--accent);
+}
+.org-label {
+  display: inline-block;
+  min-width: 34px;
+  margin-right: 6px;
+  color: color-mix(in srgb, var(--muted) 75%, transparent);
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+.org-step {
+  color: color-mix(in srgb, var(--muted) 80%, transparent);
+}
+.org-when {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.org-problem {
+  color: var(--red) !important;
+}
+.org-quiet {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.org-section > .caption {
+  margin: 0;
+  padding-left: 2px;
+}
+
+.org-person-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.org-person-head strong {
+  flex: 0 1 auto;
+}
+.org-state {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.org-state.is-working,
+.org-state.is-waiting {
+  color: var(--accent);
+}
+.org-state.is-waiting::before,
+.org-state.is-working::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 5px 1px 0;
+  background: currentColor;
+  vertical-align: middle;
+}
+.org-state.is-working::before {
+  animation: org-pixel 2.8s ease-in-out infinite;
+}
+.org-state.is-failed {
+  color: var(--red);
+}
+.org-state.is-done {
+  color: var(--good);
+}
+@keyframes org-pixel {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.org-chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 45%;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.org-chain .glyph {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.org-chain > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.org-task > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.org-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  margin-top: 12vh;
+  text-align: center;
+  color: var(--muted);
+}
+.org-empty h2 {
+  margin: var(--space-3) 0 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 500;
+}
+.org-empty .glyph {
+  color: var(--ink);
+}
+
+@media (max-width: 720px) {
+  .org-page {
+    padding: var(--space-4) var(--space-3) 40px;
+    gap: var(--space-6);
+  }
+  .org-row {
+    padding: 10px var(--space-3);
+    align-items: flex-start;
+  }
+  .org-row > .avatar,
+  .org-row > .agent-avatar {
+    margin-top: 2px;
+  }
+  .org-row .unread-dot {
+    margin-top: 8px;
+  }
+  /* On a phone the plain lines wrap to two rather than vanish. */
+  .org-row-text strong,
+  .org-row-text small {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .org-when {
+    margin-top: 2px;
+  }
+  /* A hand-off stacks: who to whom, then the task. */
+  .org-row:has(.org-chain) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .org-chain {
+    max-width: 100%;
+    flex-wrap: wrap;
+    row-gap: 0;
+    white-space: normal;
+  }
+  .org-row:has(.org-chain) .org-state {
+    order: 4;
+  }
+  .org-row:has(.org-chain) .org-task {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .org-task > span {
+    white-space: normal;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .org-state.is-working::before {
+    animation: none;
+  }
+}
