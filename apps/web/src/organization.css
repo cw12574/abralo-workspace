@@ -138,6 +138,13 @@
 .org-problem {
   color: var(--red) !important;
 }
+.org-cut-short {
+  font-style: italic;
+}
+.org-more {
+  justify-self: start;
+  font-size: 12.5px;
+}
 .org-quiet {
   margin: 0;
   padding: var(--space-3) var(--space-4);

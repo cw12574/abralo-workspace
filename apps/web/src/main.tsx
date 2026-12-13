@@ -1456,6 +1456,7 @@ function App() {
         ) : view === 'organization' ? (
           <div className="org-view">
             <OrganizationView
+              userId={workspace.user.id}
               projects={projects}
               order={reconcileEmployeeOrder(
                 workspace.employees.map((e: Employee) => e.id),

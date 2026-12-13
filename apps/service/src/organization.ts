@@ -8,6 +8,24 @@ import { waitingItems, type WaitingItem } from './attention.js';
 const activeStates = ['accepted', 'dispatching', 'running', 'cancelling', 'provider_limited'];
 const askingStates = ['waiting_input', 'waiting_permission'];
 const DAY = 24 * 60 * 60 * 1000;
+/** Most "while you were away" rows sent at once; the true total comes with them. */
+const AWAY_LIMIT = 200;
+
+/**
+ * Runs that ended in a way the human should hear about: finished, failed, or cut short.
+ * Same rule as the sidebar dot: a run the human stopped, or a usage-limited run that
+ * resumed as another, is not news.
+ */
+const endedSql = `r.state IN ('completed','failed','interrupted')
+  AND NOT EXISTS (SELECT 1 FROM settings WHERE key='run.stopSource.' || r.id)
+  AND (r.state<>'interrupted' OR NOT EXISTS (SELECT 1 FROM settings WHERE key='run.limit.' || r.id))
+  AND NOT EXISTS (SELECT 1 FROM settings WHERE key='watch.message.' || r.message_id)`;
+
+export type Outcome = 'completed' | 'failed' | 'interrupted';
+const outcomeText: Record<Exclude<Outcome, 'completed'>, string> = {
+  failed: 'Stopped with a problem',
+  interrupted: 'Stopped before finishing',
+};
 
 export type EmployeeState = 'working' | 'waiting' | 'idle';
 export type HandoffState = 'queued' | 'working' | 'waiting' | 'done' | 'failed' | 'stopped';
@@ -39,7 +57,7 @@ export function plainLine(text: string | null | undefined, max = 140): string {
   return plain;
 }
 
-/** What kind of work a request was: a routine, a watch, a hand-off or a person asking. */
+/** What kind of work a request was: a routine, a watch, a handoff or a person asking. */
 function requestKind(store: Store, request: any): 'routine' | 'watch' | 'handoff' | 'request' {
   if (request?.author_id === 'workspace') {
     if (String(request.text).startsWith('Routine:')) return 'routine';
@@ -73,7 +91,7 @@ function waitingTitle(item: WaitingItem, store: Store): string {
   return `${tool.charAt(0).toUpperCase()}${tool.slice(1)}${connection?.label ? ` on ${connection.label}` : ''}`;
 }
 
-function handoffState(run: any, outboxStatus: string | undefined): HandoffState {
+export function handoffState(run: any, outboxStatus: string | undefined): HandoffState {
   if (run) {
     if (activeStates.includes(run.state)) return 'working';
     if (askingStates.includes(run.state)) return 'waiting';
@@ -81,7 +99,9 @@ function handoffState(run: any, outboxStatus: string | undefined): HandoffState 
     if (run.state === 'failed') return 'failed';
     return 'stopped';
   }
-  if (outboxStatus === 'cancelled') return 'stopped';
+  // The job can end before any run exists: it failed to start, or a restart cut it off.
+  if (outboxStatus === 'failed') return 'failed';
+  if (outboxStatus === 'cancelled' || outboxStatus === 'interrupted') return 'stopped';
   if (outboxStatus === 'done') return 'done';
   return 'queued';
 }
@@ -106,9 +126,11 @@ export function organization(
   since?: string | null,
 ) {
   const nowIso = new Date().toISOString();
-  const from = since || lastVisit(store, userId) || new Date(Date.now() - DAY).toISOString();
-  const member = (conversationId: string) =>
-    !!store.one('SELECT 1 FROM members WHERE conversation_id=? AND user_id=?', conversationId, userId);
+  const visited = lastVisit(store, userId);
+  const from = since || visited || new Date(Date.now() - DAY).toISOString();
+  const memberOf = new Set<string>(
+    store.all('SELECT conversation_id id FROM members WHERE user_id=?', userId).map((r) => r.id),
+  );
   const people = store
     .all(
       'SELECT data FROM employees WHERE owner_id=? OR id IN (SELECT employee_id FROM employee_grants WHERE user_id=?)',
@@ -118,18 +140,18 @@ export function organization(
     .map((r) => JSON.parse(r.data))
     .filter((e) => !e.deactivatedAt);
   const known = new Map(people.map((e) => [e.id, e]));
-  const dmOf = (employeeId: string) =>
-    store.one(
-      "SELECT c.id FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? WHERE c.kind='dm' AND c.employee_id=?",
-      userId,
-      employeeId,
-    )?.id as string | undefined;
-  const unseen = (messageId: string) =>
-    !!store.one('SELECT 1 FROM inbox WHERE user_id=? AND message_id=? AND seen=0', userId, messageId);
+  const dms = new Map<string, string>(
+    store
+      .all(
+        "SELECT c.employee_id,c.id FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? WHERE c.kind='dm'",
+        userId,
+      )
+      .map((r) => [r.employee_id, r.id]),
+  );
 
   // Waiting on you: the same things that light the sidebar's dot and do not clear by reading.
   const waiting = waitingItems(store, userId, isDismissed)
-    .filter((item) => member(item.conversationId))
+    .filter((item) => memberOf.has(item.conversationId))
     .map((item) => ({
       kind: item.kind,
       id: item.id,
@@ -137,32 +159,59 @@ export function organization(
       employeeId: item.employeeId,
       employeeName: (item.employeeId && known.get(item.employeeId)?.name) || null,
       conversationId: item.conversationId,
+      threadId: item.threadId,
       at: item.at,
     }));
   const waitingFor = new Set(waiting.map((w) => w.employeeId).filter(Boolean));
 
+  // One query each for what everyone is doing now and the last thing each finished.
+  const inProgress = [...activeStates, ...askingStates];
+  const currentBy = new Map<string, any>();
+  for (const r of store.all(
+    `SELECT r.*,q.id q_id,q.text q_text,q.author_id q_author FROM runs r JOIN messages q ON q.id=r.message_id
+     JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=?
+     WHERE r.state IN (${inProgress.map(() => '?').join(',')})
+       AND NOT EXISTS (SELECT 1 FROM settings WHERE key='watch.message.' || r.message_id)
+     ORDER BY r.created_at DESC`,
+    userId,
+    ...inProgress,
+  ))
+    if (!currentBy.has(r.employee_id)) currentBy.set(r.employee_id, r);
+  const ended = `SELECT r.id,r.state,r.employee_id,r.conversation_id,r.thread_id,r.updated_at,r.response_id,
+       q.id q_id,q.text q_text,q.author_id q_author,msg.text reply,COALESCE(i.seen=0,0) unread
+     FROM runs r JOIN messages q ON q.id=r.message_id JOIN messages msg ON msg.id=r.response_id
+     JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=?
+     LEFT JOIN inbox i ON i.user_id=m.user_id AND i.message_id=r.response_id
+     WHERE ${endedSql} AND ${visibleMessageSql}`;
+  const lastBy = new Map<string, any>(
+    store
+      .all(
+        `SELECT * FROM (SELECT x.*,ROW_NUMBER() OVER (PARTITION BY x.employee_id ORDER BY x.updated_at DESC) n
+         FROM (${ended}) x) WHERE n=1`,
+        userId,
+      )
+      .map((r) => [r.employee_id, r]),
+  );
+  const describe = (r: any) => {
+    const request = { id: r.q_id, text: r.q_text, author_id: r.q_author };
+    const outcome = r.state as Outcome;
+    return {
+      runId: r.id,
+      kind: requestKind(store, request),
+      title: requestTitle(store, request),
+      reply: plainLine(r.reply),
+      outcome,
+      failed: outcome !== 'completed',
+      at: r.updated_at,
+      unread: !!r.unread,
+      conversationId: r.conversation_id,
+      threadId: r.thread_id,
+    };
+  };
+
   const employees = people.map((e) => {
-    const current = store.one(
-      `SELECT r.*,q.id q_id,q.text q_text,q.author_id q_author FROM runs r JOIN messages q ON q.id=r.message_id
-       JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=?
-       WHERE r.employee_id=? AND r.state IN (${[...activeStates, ...askingStates].map(() => '?').join(',')})
-         AND NOT EXISTS (SELECT 1 FROM settings WHERE key='watch.message.' || r.message_id)
-       ORDER BY r.created_at DESC LIMIT 1`,
-      userId,
-      e.id,
-      ...activeStates,
-      ...askingStates,
-    );
-    const last = store.one(
-      `SELECT r.id,r.state,r.conversation_id,r.thread_id,r.updated_at,r.response_id,q.id q_id,q.text q_text,q.author_id q_author,msg.text reply
-       FROM runs r JOIN messages q ON q.id=r.message_id JOIN messages msg ON msg.id=r.response_id
-       JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=?
-       WHERE r.employee_id=? AND r.state IN ('completed','failed') AND ${visibleMessageSql}
-         AND NOT EXISTS (SELECT 1 FROM settings WHERE key='watch.message.' || r.message_id)
-       ORDER BY r.updated_at DESC LIMIT 1`,
-      userId,
-      e.id,
-    );
+    const current = currentBy.get(e.id);
+    const last = lastBy.get(e.id);
     const asking = !!current && askingStates.includes(current.state);
     const state: EmployeeState =
       waitingFor.has(e.id) || asking ? 'waiting' : current ? 'working' : 'idle';
@@ -187,19 +236,10 @@ export function organization(
     }
     let finished: any = null;
     if (last) {
-      const request = { id: last.q_id, text: last.q_text, author_id: last.q_author };
+      const d = describe(last);
       finished = {
-        runId: last.id,
-        kind: requestKind(store, request),
-        text:
-          last.state === 'failed'
-            ? `Stopped with a problem: ${requestTitle(store, request)}`
-            : plainLine(last.reply) || requestTitle(store, request),
-        failed: last.state === 'failed',
-        at: last.updated_at,
-        unread: unseen(last.response_id),
-        conversationId: last.conversation_id,
-        threadId: last.thread_id,
+        ...d,
+        text: d.outcome === 'completed' ? d.reply || d.title : `${outcomeText[d.outcome]}: ${d.title}`,
       };
     }
     return {
@@ -207,7 +247,7 @@ export function organization(
       name: e.name,
       role: e.role || '',
       projectId: e.projectId || null,
-      dmId: dmOf(e.id) || e.dmId,
+      dmId: dms.get(e.id) || e.dmId,
       remote: !!e.remote,
       state,
       now: doing,
@@ -215,36 +255,20 @@ export function organization(
     };
   });
 
-  // While you were away: finished work since `from`, newest first.
-  const away: any[] = store
-    .all(
-      `SELECT r.id,r.state,r.employee_id,r.conversation_id,r.thread_id,r.updated_at,r.response_id,
-         q.id q_id,q.text q_text,q.author_id q_author,msg.text reply
-       FROM runs r JOIN messages q ON q.id=r.message_id JOIN messages msg ON msg.id=r.response_id
-       JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=?
-       WHERE r.state IN ('completed','failed') AND r.updated_at>? AND ${visibleMessageSql}
-         AND NOT EXISTS (SELECT 1 FROM settings WHERE key='watch.message.' || r.message_id)
-       ORDER BY r.updated_at DESC LIMIT 40`,
-      userId,
-      from,
-    )
-    .filter((r) => known.has(r.employee_id))
-    .map((r) => {
-      const request = { id: r.q_id, text: r.q_text, author_id: r.q_author };
-      return {
-        runId: r.id,
-        kind: requestKind(store, request),
-        employeeId: r.employee_id,
-        employeeName: known.get(r.employee_id)?.name,
-        title: requestTitle(store, request),
-        text: r.state === 'failed' ? 'Stopped with a problem' : plainLine(r.reply),
-        failed: r.state === 'failed',
-        at: r.updated_at,
-        unread: unseen(r.response_id),
-        conversationId: r.conversation_id,
-        threadId: r.thread_id,
-      };
-    });
+  // While you were away: what ended since `from`, newest first, with the true total.
+  const awayRows = store
+    .all(`${ended} AND r.updated_at>? ORDER BY r.updated_at DESC`, userId, from)
+    .filter((r) => known.has(r.employee_id));
+  let awayTotal = awayRows.length;
+  const away: any[] = awayRows.slice(0, AWAY_LIMIT).map((r) => {
+    const d = describe(r);
+    return {
+      ...d,
+      employeeId: r.employee_id,
+      employeeName: known.get(r.employee_id)?.name,
+      text: d.outcome === 'completed' ? d.reply : outcomeText[d.outcome],
+    };
+  });
 
   // Quiet checks only speak up when something changes; say how many ran without news.
   let quietChecks = 0;
@@ -261,6 +285,7 @@ export function organization(
       continue;
     }
     if (state.matched && away.some((a) => a.kind === 'watch' && a.title === w.name)) continue;
+    awayTotal++;
     away.push({
       runId: null,
       kind: 'watch',
@@ -268,6 +293,7 @@ export function organization(
       employeeName: known.get(w.employee_id)?.name,
       title: w.name,
       text: plainLine(state.lastResult, 120),
+      outcome: problem ? 'failed' : 'completed',
       failed: problem,
       at: state.lastAt,
       unread: false,
@@ -277,7 +303,7 @@ export function organization(
   }
   away.sort((a, b) => b.at.localeCompare(a.at));
 
-  // Hand-offs: briefs one employee sent another through workspace_delegate.
+  // Handoffs: briefs one employee sent another through workspace_delegate.
   const recent = new Date(Math.min(Date.parse(from), Date.now() - 3 * DAY)).toISOString();
   const handoffs = store
     .all(
@@ -323,7 +349,18 @@ export function organization(
     )
     .slice(0, 12);
 
-  return { since: from, now: nowIso, waiting, employees, away, quietChecks, handoffs };
+  return {
+    since: from,
+    // No visit recorded yet: "away" covers the last day rather than a last look.
+    firstVisit: !since && !visited,
+    now: nowIso,
+    waiting,
+    employees,
+    away,
+    awayTotal,
+    quietChecks,
+    handoffs,
+  };
 }
 
 export function registerOrganizationRoutes(

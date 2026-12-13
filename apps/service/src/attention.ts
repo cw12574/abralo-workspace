@@ -31,6 +31,8 @@ export type WaitingItem = {
   kind: 'decision' | 'question' | 'connection' | 'action';
   id: string;
   conversationId: string;
+  /** The thread it belongs to, when the work started inside one. */
+  threadId: string | null;
   employeeId: string | null;
   data: any;
   at: string | null;
@@ -44,7 +46,7 @@ export function waitingItems(
 ): WaitingItem[] {
   const items: WaitingItem[] = [];
   for (const d of store.all(
-    `SELECT d.id,d.data,r.conversation_id,r.employee_id,r.updated_at FROM decisions d JOIN runs r ON r.id=d.run_id
+    `SELECT d.id,d.data,r.conversation_id,r.thread_id,r.employee_id,r.updated_at FROM decisions d JOIN runs r ON r.id=d.run_id
      WHERE d.user_id=? AND d.state='pending' ORDER BY d.rowid`,
     userId,
   )) {
@@ -53,6 +55,7 @@ export function waitingItems(
       kind: data.kind === 'question' ? 'question' : 'decision',
       id: d.id,
       conversationId: d.conversation_id,
+      threadId: d.thread_id || null,
       employeeId: d.employee_id,
       data,
       at: d.updated_at,
@@ -70,13 +73,14 @@ export function waitingItems(
       kind: 'connection',
       id: c.id,
       conversationId: data.conversationId,
+      threadId: data.threadId || null,
       employeeId: c.employee_id || null,
       data: { ...data, service: c.service, label: c.label },
       at: data.updatedAt || data.createdAt || null,
     });
   }
   for (const action of store.all(
-    `SELECT * FROM connection_actions a WHERE owner_id=? AND state='awaiting_approval'
+    `SELECT a.*,(SELECT thread_id FROM runs WHERE id=a.run_id) thread_id FROM connection_actions a WHERE owner_id=? AND state='awaiting_approval'
      AND NOT EXISTS (SELECT 1 FROM runs r JOIN messages m ON m.id=r.response_id WHERE r.id=a.run_id AND m.superseded=1)`,
     userId,
   ))
@@ -85,6 +89,7 @@ export function waitingItems(
         kind: 'action',
         id: action.id,
         conversationId: action.conversation_id,
+        threadId: action.thread_id || null,
         employeeId: action.employee_id,
         data: action,
         at: action.updated_at,

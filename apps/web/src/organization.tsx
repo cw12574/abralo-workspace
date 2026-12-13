@@ -16,6 +16,7 @@ type Run = {
   conversationId: string;
   threadId: string | null;
 };
+type Outcome = 'completed' | 'failed' | 'interrupted';
 type Person = {
   id: string;
   name: string;
@@ -25,10 +26,11 @@ type Person = {
   remote: boolean;
   state: 'working' | 'waiting' | 'idle';
   now: (Run & { step: string | null; limited: boolean; since: string }) | null;
-  last: (Run & { failed: boolean; at: string; unread: boolean }) | null;
+  last: (Run & { failed: boolean; outcome: Outcome; at: string; unread: boolean }) | null;
 };
 type Overview = {
   since: string;
+  firstVisit: boolean;
   now: string;
   waiting: {
     kind: 'decision' | 'question' | 'connection' | 'action';
@@ -37,10 +39,20 @@ type Overview = {
     employeeId: string | null;
     employeeName: string | null;
     conversationId: string;
+    threadId: string | null;
     at: string | null;
   }[];
   employees: Person[];
-  away: (Run & { employeeId: string; employeeName: string; title: string; failed: boolean; at: string; unread: boolean })[];
+  away: (Run & {
+    employeeId: string;
+    employeeName: string;
+    title: string;
+    failed: boolean;
+    outcome: Outcome;
+    at: string;
+    unread: boolean;
+  })[];
+  awayTotal: number;
   quietChecks: number;
   handoffs: {
     id: string;
@@ -65,7 +77,43 @@ const handoffWords = {
   failed: 'Stopped with a problem',
   stopped: 'Stopped',
 } as const;
-const kindWords = { routine: 'Routine', watch: 'Watch', handoff: 'Hand-off', request: '' } as const;
+const kindWords = { routine: 'Routine', watch: 'Watch', handoff: 'Handoff', request: '' } as const;
+const AWAY_SHOWN = 12;
+const outcomeClass: Record<Outcome, string | undefined> = {
+  completed: undefined,
+  failed: 'org-problem',
+  interrupted: 'org-cut-short',
+};
+/** Events that can change what this screen shows. Streaming text is not one of them. */
+const relevant = new Set([
+  'workspace.changed',
+  'run.changed',
+  'run.stopped',
+  'message.created',
+  'message.finished',
+  'message.deleted',
+  'activity.updated',
+  'inbox.changed',
+  'decision.created',
+  'decision.resolved',
+  'decision.updated',
+  'connection.requested',
+  'connection.ready',
+  'connection.action',
+  'connection.action.dismissed',
+]);
+const RELOAD_EVERY_MS = 1000;
+
+/** "14:02", "yesterday 14:02", "Tue 09:10" or "4 Dec": a point in time, for "since". */
+export function at(iso: string, now = Date.now()): string {
+  const t = Date.parse(iso);
+  const d = new Date(t);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === new Date(now).toDateString()) return time;
+  if (d.toDateString() === new Date(now - 86400000).toDateString()) return `yesterday ${time}`;
+  if (now - t < 6 * 86400000) return `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+}
 
 /** "just now", "12 min ago", "3 h ago", "yesterday 14:02", "Tue 09:10", "4 Dec". */
 export function when(iso: string | null | undefined, now = Date.now()): string {
@@ -86,16 +134,27 @@ export function when(iso: string | null | undefined, now = Date.now()): string {
 }
 
 // Opening one thing from the list and coming back keeps the rest of the list: within
-// half an hour, a return counts as the same visit.
+// half an hour, a return counts as the same visit, even across a reload.
 const SAME_VISIT_MS = 30 * 60000;
-let lastVisit: { since: string; leftAt: number } | null = null;
+type Visit = { since: string; leftAt: number };
+const visitKey = (userId: string) => `organization-visit:${userId}`;
+function openVisit(userId: string): Visit | null {
+  try {
+    const visit = JSON.parse(localStorage.getItem(visitKey(userId)) || 'null') as Visit | null;
+    return visit && Date.now() - visit.leftAt < SAME_VISIT_MS ? visit : null;
+  } catch {
+    return null;
+  }
+}
 
 export function OrganizationView({
+  userId,
   projects,
   order,
   onOpen,
   fail,
 }: {
+  userId: string;
   projects: Project[];
   /** Employee ids in the sidebar's order, so both read the same way. */
   order: string[];
@@ -103,43 +162,62 @@ export function OrganizationView({
   fail: (message: string) => void;
 }) {
   const [data, setData] = useState<Overview | null>(null);
-  const since = useRef<string | null>(
-    lastVisit && Date.now() - lastVisit.leftAt < SAME_VISIT_MS ? lastVisit.since : null,
-  );
+  const [showAll, setShowAll] = useState(false);
+  const since = useRef<string | null>(openVisit(userId)?.since || null);
 
   useEffect(() => {
     let alive = true;
-    let visited = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () =>
-      api('/organization' + (since.current ? '?since=' + encodeURIComponent(since.current) : ''))
+    let lastLoad = 0;
+    const load = () => {
+      lastLoad = Date.now();
+      return api('/organization' + (since.current ? '?since=' + encodeURIComponent(since.current) : ''))
         .then((next: Overview) => {
           if (!alive) return;
           setData(next);
-          // Keep "while you were away" steady while the screen is open; the next visit starts from now.
+          // "While you were away" stays put while the screen is open.
           if (!since.current) since.current = next.since;
-          if (!visited) {
-            visited = true;
-            void api('/organization/visited', {}).catch(() => {});
-          }
         })
         .catch((e) => alive && fail(e.message));
+    };
     void load();
-    const changed = () => {
-      clearTimeout(timer);
-      timer = setTimeout(load, 400);
+    // At most one reload a second while agents work, and always one after the last change.
+    const changed = (event: Event) => {
+      if (!relevant.has((event as CustomEvent).detail?.type)) return;
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void load();
+      }, Math.max(0, lastLoad + RELOAD_EVERY_MS - Date.now()));
     };
     window.addEventListener('workspace-event', changed);
     // Relative times ("4 min ago") move on even when nothing happens.
     const tick = setInterval(load, 60000);
+    // Leaving is what counts as having looked: remember where this visit started, and tell
+    // the workspace, so the next visit after half an hour starts from now.
+    const leave = () => {
+      if (since.current)
+        localStorage.setItem(visitKey(userId), JSON.stringify({ since: since.current, leftAt: Date.now() }));
+      void fetch('/api/organization/visited', {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'x-workspace-request': '1', 'content-type': 'application/json' },
+        body: '{}',
+      }).catch(() => {});
+    };
+    const hidden = () => document.visibilityState === 'hidden' && leave();
+    window.addEventListener('pagehide', leave);
+    document.addEventListener('visibilitychange', hidden);
     return () => {
       alive = false;
-      if (since.current) lastVisit = { since: since.current, leftAt: Date.now() };
+      leave();
       clearTimeout(timer);
       clearInterval(tick);
       window.removeEventListener('workspace-event', changed);
+      window.removeEventListener('pagehide', leave);
+      document.removeEventListener('visibilitychange', hidden);
     };
-  }, []);
+  }, [userId]);
 
   if (!data) return <div className="org-page" aria-busy="true" />;
   const now = Date.parse(data.now);
@@ -170,7 +248,7 @@ export function OrganizationView({
 
   return (
     <div className="org-page">
-      <p className="org-summary" role="status">
+      <p className="org-summary">
         {people.length} {people.length === 1 ? 'employee' : 'employees'}
         {projects.length ? ` in ${projects.length} ${projects.length === 1 ? 'project' : 'projects'}` : ''}
         {' · '}
@@ -186,7 +264,7 @@ export function OrganizationView({
           <ul className="org-list">
             {data.waiting.map((w) => (
               <li key={w.kind + w.id}>
-                <button className="org-row org-waiting" onClick={() => onOpen(w.conversationId)}>
+                <button className="org-row org-waiting" onClick={() => onOpen(w.conversationId, w.threadId)}>
                   {w.employeeId ? <Avatar id={w.employeeId} name={w.employeeName || ''} size={24} /> : <span className="org-avatar-gap" />}
                   <span className="org-row-text">
                     <strong>
@@ -209,12 +287,12 @@ export function OrganizationView({
 
       <section className="org-section" aria-labelledby="org-away">
         <div className="org-section-head">
-          <h2 id="org-away">While you were away</h2>
-          <span className="caption">since {when(data.since, now)}</span>
+          <h2 id="org-away">{data.firstVisit ? 'Recent work' : 'While you were away'}</h2>
+          <span className="caption">{data.firstVisit ? 'Last 24 hours' : `Since ${at(data.since, now)}`}</span>
         </div>
         {data.away.length ? (
-          <ul className="org-list">
-            {data.away.slice(0, 12).map((a) => (
+          <ul className="org-list" id="org-away-list">
+            {(showAll ? data.away : data.away.slice(0, AWAY_SHOWN)).map((a) => (
               <li key={(a.runId || a.title) + a.at}>
                 <button className="org-row" onClick={() => onOpen(a.conversationId, a.threadId)}>
                   <Avatar id={a.employeeId} name={a.employeeName} size={24} />
@@ -223,7 +301,7 @@ export function OrganizationView({
                       {kindWords[a.kind] && <span className="org-kind">{kindWords[a.kind]}</span>}
                       {a.title}
                     </strong>
-                    <small className={a.failed ? 'org-problem' : undefined}>
+                    <small className={outcomeClass[a.outcome]}>
                       {a.employeeName}
                       {a.text ? ` · ${a.text}` : ''}
                     </small>
@@ -235,9 +313,23 @@ export function OrganizationView({
             ))}
           </ul>
         ) : (
-          <p className="org-quiet">Nothing finished since you last looked.</p>
+          <p className="org-quiet">
+            {data.firstVisit ? 'Nothing finished in the last 24 hours.' : 'Nothing finished since you last looked.'}
+          </p>
         )}
-        {data.away.length > 12 && <p className="caption">and {data.away.length - 12} more</p>}
+        {data.away.length > AWAY_SHOWN && (
+          <button
+            className="quiet-button org-more"
+            aria-expanded={showAll}
+            aria-controls="org-away-list"
+            onClick={() => setShowAll(!showAll)}
+          >
+            {showAll ? 'Show fewer' : `Show all ${data.awayTotal}`}
+          </button>
+        )}
+        {showAll && data.awayTotal > data.away.length && (
+          <p className="caption">Showing the latest {data.away.length}. Older work is in each conversation.</p>
+        )}
         {data.quietChecks > 0 && (
           <p className="caption">
             {data.quietChecks} {data.quietChecks === 1 ? 'watch' : 'watches'} checked quietly and found nothing new.
@@ -248,7 +340,7 @@ export function OrganizationView({
       {data.handoffs.length > 0 && (
         <section className="org-section" aria-labelledby="org-handoffs">
           <div className="org-section-head">
-            <h2 id="org-handoffs">Hand-offs</h2>
+            <h2 id="org-handoffs">Handoffs</h2>
           </div>
           <ul className="org-list">
             {data.handoffs.map((h) => (
@@ -293,9 +385,11 @@ export function OrganizationView({
                 <li key={e.id}>
                   <button
                     className="org-row org-person"
-                    onClick={() =>
-                      e.now ? onOpen(e.now.conversationId, e.now.threadId) : onOpen(e.dmId)
-                    }
+                    onClick={() => {
+                      // Open where the line shown happened: the work in progress, else the last finished.
+                      const where = e.now || e.last;
+                      onOpen(where?.conversationId || e.dmId, where?.threadId);
+                    }}
                   >
                     <span className={`agent-avatar${e.state === 'working' ? ' is-working' : ''}`}>
                       <Avatar id={e.id} name={e.name} size={30} />
@@ -322,7 +416,7 @@ export function OrganizationView({
                         </small>
                       ) : null}
                       {e.last ? (
-                        <small className={e.last.failed ? 'org-problem' : undefined}>
+                        <small className={outcomeClass[e.last.outcome]}>
                           <span className="org-label">Last</span>
                           {e.last.text}
                           <span className="org-step"> · {when(e.last.at, now)}</span>

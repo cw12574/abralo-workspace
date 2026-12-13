@@ -6,7 +6,7 @@ import { Store, uid, now } from '../apps/service/src/store.js';
 import { createApp } from '../apps/service/src/app.js';
 
 // The organization overview with a realistic workspace: two projects and loose
-// employees, three of them working (one on a hand-off), one asking for approval, a
+// employees, three of them working (one on a handoff), one asking for approval, a
 // connection to make, a routine that ran, and replies that finished while away.
 // Screens on a laptop and a phone, light and dark; every kind of row opens its conversation.
 process.env.WORKSPACE_HOST = 'fixture';
@@ -81,7 +81,7 @@ finished(marketing, 'Routine: Morning numbers\n\nPost yesterday’s sign-ups and
 finished(writer, 'Write the changelog for 1.0.3', 'The 1.0.3 changelog is ready in docs/changelog.md, with nine entries.', 50);
 finished(lead, 'Reply to the refund emails', 'Drafted replies to six refund emails. They are in Gmail drafts for you to send.', 22);
 
-// A hand-off that came back: the support lead asked the researcher.
+// A handoff that came back: the support lead asked the researcher.
 const brief = store.addMessage(researcher.dmId, lead.id, lead.name, 'agent', `@${researcher.name} — Find the five most common refund reasons this month`);
 store.run("INSERT INTO outbox VALUES(?,?,?,?,'done',?)", uid(), brief.id, researcher.id, owner.id, ago(40));
 store.set('delegation.parent.' + brief.id, { runId: 'past', employeeId: lead.id });
@@ -161,14 +161,14 @@ try {
     await expect(waiting.filter({ hasText: 'git push origin docs/changelog' })).toContainText('Website Writer');
     await expect(waiting.filter({ hasText: 'Gmail' })).toContainText('Support Lead');
 
-    // While you were away: the routine, the replies and the hand-off result, newest first.
+    // While you were away: the routine, the replies and the handoff result, newest first.
     const away = page.locator('section', { has: page.getByRole('heading', { name: 'While you were away' }) }).locator('li');
     await expect(away.first()).toContainText('Reply to the refund emails');
     await expect(away.filter({ hasText: 'Morning numbers' })).toContainText('Routine');
     await expect(away.filter({ hasText: 'Fix the broken footer' })).toHaveCount(0);
 
-    // Hand-offs: the live one and the one that came back.
-    const handoffs = page.locator('section', { has: page.getByRole('heading', { name: 'Hand-offs' }) }).locator('li');
+    // Handoffs: the live one and the one that came back.
+    const handoffs = page.locator('section', { has: page.getByRole('heading', { name: 'Handoffs' }) }).locator('li');
     await expect(handoffs.filter({ hasText: 'Design the pricing page hero' })).toContainText('Working');
     await expect(handoffs.filter({ hasText: 'refund reasons' })).toContainText('Done · sent back');
 
@@ -177,11 +177,26 @@ try {
     await expect(person('Website Engineer')).toContainText('Working');
     await expect(person('Website Engineer')).toContainText('Running the test suite');
     await expect(person('Website Writer')).toContainText('Waiting on you');
-    await expect(person('Website Designer')).toContainText('Hand-off: Design the pricing page hero');
+    await expect(person('Website Designer')).toContainText('Handoff: Design the pricing page hero');
     await expect(person('Inbox Helper')).toContainText('Idle');
     await expect(person('Inbox Helper')).toContainText('Sorted 31 emails');
 
     await shoot(page, 'organization');
+
+    // While an agent streams steps, the screen still updates within a couple of seconds.
+    if (!phone) {
+      const stream = setInterval(
+        () => store.emit('activity.updated', engineer.dmId, { activity: { id: 'a', title: 'Working' } }, owner.id),
+        150,
+      );
+      try {
+        finished(researcher, 'Tag last month’s tickets', 'Tagged 212 tickets by topic.', 25);
+        store.emit('run.changed', researcher.dmId, {}, owner.id);
+        await expect(away.filter({ hasText: 'Tag last month’s tickets' })).toHaveCount(1, { timeout: 3000 });
+      } finally {
+        clearInterval(stream);
+      }
+    }
     await shoot(page, 'organization-full', true);
 
     // Every row opens its conversation.

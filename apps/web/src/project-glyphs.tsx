@@ -81,12 +81,12 @@ export function OrganizationGlyph(props: GlyphProps) {
   );
 }
 
-/** A hand-off: a short line from one point to another, ending in a square pixel. */
+/** A handoff: a short line from one point to another, ending in a square pixel. */
 export function HandoffGlyph(props: GlyphProps) {
   return (
     <Glyph {...props}>
       <path d="M2.6 8h7.6" stroke="currentColor" />
-      <path d="M7.6 5.2 10.4 8l-2.8 2.8" stroke="currentColor" strokeLinecap="butt" />
+      <path d="M7.6 5.2 10.4 8l-2.8 2.8" stroke="currentColor" />
       <rect x="12" y="7.1" width="1.8" height="1.8" fill="currentColor" stroke="none" />
     </Glyph>
   );

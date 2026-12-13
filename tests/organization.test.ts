@@ -128,7 +128,7 @@ it('counts quiet watches that found nothing, and lists ones that did', async () 
   expect(org.away).toEqual([expect.objectContaining({ kind: 'watch', title: 'Tickets', failed: true })]);
 });
 
-it('shows hand-offs between employees with their state', async () => {
+it('shows handoffs between employees with their state', async () => {
   const f = await fixture();
   const marketing = f.hire('Marketing');
   const engineer = f.hire('Engineer');
@@ -187,4 +187,91 @@ it('reduces a reply to one plain line', () => {
   expect(plainLine('A'.repeat(50) + '. ' + 'b '.repeat(100))).toBe('A'.repeat(50) + '.');
   expect(plainLine('word '.repeat(60)).endsWith('…')).toBe(true);
   expect(plainLine(null)).toBe('');
+});
+
+it('shows runs cut short as stopped before finishing, but not ones the human stopped', async () => {
+  const f = await fixture();
+  const ops = f.hire('Ops');
+  f.s.set('organization.visited.' + f.user.id, at(120));
+  f.run(ops, { text: 'Tidy the docs' }, 'Half done', 'interrupted', 20);
+  const stopped = f.run(ops, { text: 'Never mind this' }, 'Partial', 'interrupted', 10);
+  f.s.set('run.stopSource.' + stopped.id, 'user');
+  const org = (await f.call('GET', '/organization')).json();
+  expect(org.away.map((a: any) => [a.title, a.text, a.outcome])).toEqual([
+    ['Tidy the docs', 'Stopped before finishing', 'interrupted'],
+  ]);
+  expect(org.employees[0].last).toMatchObject({ text: 'Stopped before finishing: Tidy the docs', outcome: 'interrupted' });
+});
+
+it('shows a handoff whose job failed before any run as failed', async () => {
+  const f = await fixture();
+  const marketing = f.hire('Marketing');
+  const engineer = f.hire('Engineer');
+  const brief = f.s.addMessage(engineer.dmId, marketing.id, marketing.name, 'agent', `@${engineer.name} — Build it`);
+  f.s.run("INSERT INTO outbox VALUES(?,?,?,?,'failed',?)", uid(), brief.id, engineer.id, f.user.id, now());
+  f.s.set('delegation.parent.' + brief.id, { employeeId: marketing.id });
+  const org = (await f.call('GET', '/organization')).json();
+  expect(org.handoffs).toEqual([expect.objectContaining({ task: 'Build it', state: 'failed' })]);
+});
+
+it('opens approvals inside a thread at that thread', async () => {
+  const f = await fixture();
+  const writer = f.hire('Writer');
+  const root = f.s.addMessage(writer.dmId, f.user.id, 'Sam', 'human', 'Publish the post');
+  const request = f.s.addMessage(writer.dmId, f.user.id, 'Sam', 'human', 'Go ahead', root.id);
+  const runId = uid();
+  const reply = f.s.addMessage(writer.dmId, writer.id, writer.name, 'agent', '', root.id, [], runId);
+  f.s.run(
+    'INSERT INTO runs(id,conversation_id,thread_id,user_id,employee_id,message_id,response_id,state,created_at,updated_at,context_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    runId, writer.dmId, root.id, f.user.id, writer.id, request.id, reply.id, 'waiting_permission', now(), now(), 'k',
+  );
+  f.s.run(
+    'INSERT INTO decisions(id,run_id,user_id,state,data) VALUES(?,?,?,?,?)',
+    uid(), runId, f.user.id, 'pending', JSON.stringify({ kind: 'permission', title: 'Publish the post to the blog' }),
+  );
+  const org = (await f.call('GET', '/organization')).json();
+  expect(org.waiting).toEqual([
+    expect.objectContaining({ title: 'Publish the post to the blog', conversationId: writer.dmId, threadId: root.id }),
+  ]);
+});
+
+it('leaves out work and handoffs in conversations the person is not in', async () => {
+  const f = await fixture();
+  const shared = f.hire('Shared');
+  const helper = f.hire('Helper');
+  f.s.set('organization.visited.' + f.user.id, at(120));
+  // Someone else's private conversation with the same employee.
+  const other = f.s.createOwner('Robin');
+  const theirs = uid();
+  f.s.run("INSERT INTO conversations VALUES(?,?,'dm',?,?)", theirs, 'Shared', shared.id, now());
+  f.s.run('INSERT INTO members(conversation_id,user_id) VALUES(?,?)', theirs, other.id);
+  const q = f.s.addMessage(theirs, other.id, 'Robin', 'human', 'Their private request');
+  const r = f.s.addMessage(theirs, shared.id, 'Shared', 'agent', 'Their private answer', null, [], 'theirs-run');
+  f.s.run(
+    'INSERT INTO runs(id,conversation_id,thread_id,user_id,employee_id,message_id,response_id,state,created_at,updated_at,context_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    'theirs-run', theirs, null, other.id, shared.id, q.id, r.id, 'completed', at(30), at(20), 'k',
+  );
+  const brief = f.s.addMessage(theirs, helper.id, 'Helper', 'agent', '@Shared — Their private brief');
+  f.s.run("INSERT INTO outbox VALUES(?,?,?,?,'pending',?)", uid(), brief.id, shared.id, other.id, now());
+  f.s.set('delegation.parent.' + brief.id, { employeeId: helper.id });
+  f.run(shared, { text: 'My request' }, 'My answer', 'completed', 10);
+
+  const org = (await f.call('GET', '/organization')).json();
+  expect(org.away.map((a: any) => a.title)).toEqual(['My request']);
+  expect(org.handoffs).toEqual([]);
+  expect(org.employees.find((e: any) => e.id === shared.id).last.text).toBe('My answer');
+});
+
+it('says when it is the first visit, and counts everything that ended', async () => {
+  const f = await fixture();
+  const ops = f.hire('Ops');
+  let org = (await f.call('GET', '/organization')).json();
+  expect(org.firstVisit).toBe(true);
+  f.s.set('organization.visited.' + f.user.id, at(600));
+  for (let i = 0; i < 205; i++) f.run(ops, { text: 'Task ' + i }, 'Done ' + i, 'completed', 300 - i);
+  org = (await f.call('GET', '/organization')).json();
+  expect(org.firstVisit).toBe(false);
+  expect(org.away).toHaveLength(200);
+  expect(org.awayTotal).toBe(205);
+  expect(org.away[0].title).toBe('Task 204');
 });

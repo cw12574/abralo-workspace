@@ -183,6 +183,10 @@ export class Store {
     this.db.exec(
       'CREATE INDEX IF NOT EXISTS memories_owner_scope ON memories(owner_id,scope,deleted,created_at)',
     );
+    // The organization overview reads runs by employee and end time, and by request.
+    this.db.exec(
+      'CREATE INDEX IF NOT EXISTS run_employee_state ON runs(employee_id,state,updated_at); CREATE INDEX IF NOT EXISTS run_message ON runs(message_id)',
+    );
   }
   all(sql: string, ...params: any[]): any[] {
     return this.db.prepare(sql).all(...params);
