@@ -23,8 +23,15 @@
     if (/iPhone/.test(ua)) return 'iPhone';
     if (/iPad/.test(ua) || (ios && !/iPhone/.test(ua))) return 'iPad';
     if (/Android/.test(ua)) return /Mobile/.test(ua) ? 'Android phone' : 'Android tablet';
+    // A teammate's link opens just as well in a browser on their computer.
+    if (/Windows/.test(ua)) return 'Windows computer';
+    if (/Macintosh/.test(ua)) return 'Mac';
+    if (/Linux|CrOS/.test(ua)) return 'Computer';
     return 'Phone';
   };
+  const handheld = ios || /Android|Mobile/.test(navigator.userAgent);
+  /** "This phone" on a phone, "This browser" on a computer. */
+  const here = handheld ? 'phone' : 'browser';
 
   /** One screen at a time: a title, a sentence, a status, and at most two buttons. */
   function show({ title, lede, status, tone, steps, primary, secondary, note, error }) {
@@ -129,16 +136,16 @@
       await T.savePairing(pairing);
       await serviceWorker();
       const res = await T.call(pairing, { method: 'GET', path: '', headers: {}, hello: { name: deviceName() } });
-      if (res.status !== 204) throw new Error('Your computer did not accept this phone.');
+      if (res.status !== 204) throw new Error(`The computer running Abralo did not accept this ${here}.`);
       if (ios && !standalone) leaveForHomeScreen(pairing);
       connected(computer);
     } catch (error) {
       await T.forgetPairing().catch(() => {});
       show({
         title: 'Couldn’t connect',
-        lede: error && error.offline ? 'Your computer seems to be asleep. Wake it, show a new code and scan again.' : escape(error.message || 'Something went wrong.'),
+        lede: error && error.offline ? 'The computer running Abralo seems to be asleep. Once it’s awake, ask for a new link or code.' : escape(error.message || 'Something went wrong.'),
         primary: { label: 'Try again', run: () => location.replace('/') },
-        note: 'Codes work once and last ten minutes.',
+        note: 'Each link or code works once.',
       });
     }
   }
@@ -158,7 +165,7 @@
     if (installPrompt && !standalone)
       return show({
         title: 'Connected',
-        lede: `This phone can now reach <strong>${computer}</strong>.`,
+        lede: `This ${here} can now reach <strong>${computer}</strong>.`,
         status: 'Connected',
         tone: 'done',
         primary: {
@@ -171,7 +178,7 @@
         },
         secondary: open,
       });
-    show({ title: 'Connected', lede: `This phone can now reach <strong>${computer}</strong>.`, status: 'Connected', tone: 'done', primary: open });
+    show({ title: 'Connected', lede: `This ${here} can now reach <strong>${computer}</strong>.`, status: 'Connected', tone: 'done', primary: open });
   }
 
   let polling;
@@ -202,11 +209,11 @@
       show({
         title: state.unreachable ? 'No connection' : `${name} is asleep`,
         lede: state.unreachable
-          ? 'This phone is offline. Abralo will reconnect when it’s back.'
+          ? `This ${here} is offline. Abralo will reconnect when it’s back.`
           : 'Abralo will reconnect as soon as it wakes. Your agents carry on while it’s awake.',
         status: state.unreachable ? 'Waiting for a connection' : 'Waiting for your computer',
         tone: 'asleep',
-        note: state.unreachable ? '' : 'Keep it plugged in, and Abralo will keep it awake while agents work.',
+        note: state.unreachable ? '' : 'While it’s plugged in, Abralo keeps it awake as long as agents are working.',
       });
     };
     await check();
@@ -219,14 +226,14 @@
   async function disconnected(pairing) {
     clearInterval(polling);
     await T.forgetPairing().catch(() => {});
-    welcome(`This phone was disconnected from ${pairing.computer || 'your computer'}. Scan a new code to connect again.`);
+    welcome(`This ${here} was disconnected from ${pairing.computer || 'your computer'}. Ask for a new link or code to connect again.`);
   }
 
   async function main() {
     if (!T.supported() || !('serviceWorker' in navigator) || !window.isSecureContext)
       return show({
         title: 'Update to use Abralo',
-        lede: 'Abralo needs a recent version of Safari or Chrome on this phone.',
+        lede: `Abralo needs a recent version of Safari, Chrome, Edge or Firefox on this ${here}.`,
       });
     if (location.pathname === '/pair-handoff') return takeHandoff();
     if (location.pathname === '/pair' && location.hash.length > 1) return pair();

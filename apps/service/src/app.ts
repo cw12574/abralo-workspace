@@ -166,6 +166,8 @@ export async function createApp(
       user = store.user(phone.user_id);
       (req as any).phone = phone.id;
     } else user = store.session(req.cookies.workspace || '');
+    // A removed teammate keeps their name on what they wrote, and nothing else.
+    if (user?.role === 'removed') user = null;
     (req as any).user = user || null;
     if (
       req.url.startsWith('/api/') &&
@@ -583,7 +585,12 @@ if ($selected) { [Console]::WriteLine($selected) }
           (employee) => employee.id === conversation.employeeId && employee.deactivatedAt,
         ),
       })),
-      humans: store.all('SELECT id,name,role FROM humans'),
+      humans: store
+        .all("SELECT id,name,role,password IS NULL AS remoteOnly FROM humans WHERE role<>'removed'")
+        .map(({ remoteOnly, ...h }: any) =>
+          // The owner sees whether a teammate has joined from their own browser yet.
+          u.role === 'owner' && h.role === 'member' && remoteOnly ? { ...h, ...teammateState(h.id) } : h,
+        ),
       friends: u.role === 'owner' ? friends.list() : [],
       cursor: store.replay.head(),
       capabilities: { remoteConfigured: !!process.env.WORKSPACE_PUBLIC_URL, version: APP_VERSION },
@@ -1025,7 +1032,8 @@ if ($selected) { [Console]::WriteLine($selected) }
   app.post('/api/humans/:id/conversation', async (req) => {
     const other = store.user((req.params as any).id),
       me = user(req);
-    if (!other || other.id === me.id) throw new ApiError(400, 'Choose another human.');
+    if (!other || other.id === me.id || other.role === 'removed')
+      throw new ApiError(400, 'Choose another human.');
     const prior = store.one(
       "SELECT c.id FROM conversations c JOIN members a ON a.conversation_id=c.id JOIN members b ON b.conversation_id=c.id WHERE c.kind='human_dm' AND a.user_id=? AND b.user_id=?",
       me.id,
@@ -1066,7 +1074,7 @@ if ($selected) { [Console]::WriteLine($selected) }
         .map((g) => g.user_id);
       store.run('DELETE FROM employee_grants WHERE employee_id=?', e.id);
       for (const id of users) {
-        if (!store.user(id)) throw new ApiError(400, 'Unknown human');
+        if (!store.user(id) || store.user(id).role === 'removed') throw new ApiError(400, 'Unknown human');
         store.run('INSERT OR IGNORE INTO employee_grants VALUES(?,?)', e.id, id);
         if (
           !store.one(
@@ -1153,6 +1161,82 @@ if ($selected) { [Console]::WriteLine($selected) }
     })();
     setSession(reply, id);
     return store.user(id);
+  });
+  // Teammates: people who join this workspace from their own computer's browser,
+  // through the same end-to-end encrypted tunnel as a phone (phones.ts).
+  const TEAMMATE_LINK_DAYS = 7;
+  const teammateState = (id: string) => {
+    const d = phones.devicesOf(id);
+    return { joined: d.joined, online: d.online, lastSeenAt: d.lastSeenAt, linkExpiresAt: d.linkExpiresAt };
+  };
+  const teammate = (req: any) => {
+    const t = store.one(
+      "SELECT id,name,role FROM humans WHERE id=? AND role='member' AND password IS NULL",
+      (req.params as any).id,
+    );
+    if (!t) throw new ApiError(404, 'Teammate not found.');
+    return t;
+  };
+  const teammateLink = async (id: string) => {
+    const link = await phones.pair(id, '', {
+      minutes: TEAMMATE_LINK_DAYS * 24 * 60,
+      computer: store.setting('workspace.name', 'Workspace'),
+    });
+    return { url: link.url, expiresAt: link.expiresAt };
+  };
+  app.post('/api/teammates', async (req) => {
+    const me = owner(req);
+    const b = z
+      .object({ name: z.string().trim().min(1).max(80), shareAgents: z.boolean().default(false) })
+      .parse(req.body);
+    if (store.one("SELECT 1 FROM humans WHERE lower(name)=lower(?) AND role<>'removed'", b.name))
+      throw new ApiError(409, 'Someone here already has that name. Add a surname or initial.');
+    const id = uid();
+    // No password: a teammate can only come in through their own link.
+    store.run('INSERT INTO humans VALUES(?,?,?,?,?)', id, b.name, 'member', null, now());
+    let link;
+    try {
+      link = await teammateLink(id);
+    } catch (error) {
+      store.run('DELETE FROM humans WHERE id=?', id);
+      throw error;
+    }
+    if (b.shareAgents) {
+      const agents = store
+        .all('SELECT data FROM employees WHERE owner_id=?', me.id)
+        .map(({ data }: any) => JSON.parse(data))
+        .filter((e: any) => !e.deactivatedAt);
+      store.db.transaction(() => {
+        for (const e of agents) {
+          store.run('INSERT OR IGNORE INTO employee_grants VALUES(?,?)', e.id, id);
+          const dm = uid();
+          store.run('INSERT INTO conversations VALUES(?,?,?,?,?)', dm, e.name, 'dm', e.id, now());
+          store.run('INSERT INTO members(conversation_id,user_id) VALUES(?,?)', dm, id);
+        }
+      })();
+    }
+    for (const h of [me.id, id]) store.emit('workspace.changed', null, {}, h);
+    return { id, name: b.name, ...link };
+  });
+  app.post('/api/teammates/:id/link', async (req) => {
+    owner(req);
+    const t = teammate(req);
+    return { id: t.id, name: t.name, ...(await teammateLink(t.id)) };
+  });
+  app.delete('/api/teammates/:id', async (req) => {
+    const me = owner(req);
+    const t = teammate(req);
+    await phones.forgetUser(t.id);
+    // Their name stays on anything they wrote, but they can no longer reach the workspace.
+    store.db.transaction(() => {
+      store.run('DELETE FROM sessions WHERE user_id=?', t.id);
+      store.run('DELETE FROM employee_grants WHERE user_id=?', t.id);
+      store.run("UPDATE humans SET role='removed' WHERE id=?", t.id);
+    })();
+    for (const run of store.all('SELECT id FROM runs WHERE user_id=?', t.id))
+      if (supervisor.active.has(run.id)) supervisor.cancel(t.id, run.id);
+    store.emit('workspace.changed', null, {}, me.id);
+    return { ok: true };
   });
   app.get('/api/conversations/:id/messages', async (req) => {
     const id = (req.params as any).id;

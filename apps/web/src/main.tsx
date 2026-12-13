@@ -87,6 +87,7 @@ import { ensureBrowserNotificationSubscription } from './browser-push';
 import { PhoneAlertsPrompt, PhoneSettings, installPhoneViewport, installTouchReveal, onPhone } from './phone-settings';
 import { DictateButton } from './dictation';
 import { FriendJoin, FriendRequests, FriendsInvite, takeJoinCode } from './friends';
+import { TeammateInvite, TeammateList, teammatesOf, teammateStatus } from './teammates';
 import { AgentBrowser } from './agent-browser';
 import { ActivityStep } from './activity-step';
 import { CodeBlock } from './code-block';
@@ -1139,6 +1140,11 @@ function App() {
                       'Not connected'
                     )}
                   </span>
+                ) : typeof h.joined === 'boolean' ? (
+                  <span className="member-kind friend-kind">
+                    {h.online && <span className="presence-dot online" aria-hidden="true" />}
+                    {teammateStatus(h)}
+                  </span>
                 ) : (
                   <span className="member-kind">Person</span>
                 )}
@@ -1161,6 +1167,17 @@ function App() {
               ))}
               </Fragment>
             ))}
+          {isOwner && (
+            <button
+              className="nav-invite"
+              onClick={() => {
+                setModal('teammates');
+                setMobile(false);
+              }}
+            >
+              + Invite a teammate
+            </button>
+          )}
         </nav>
         {workspace.user.role === 'owner' && <ModelNotice onOpen={() => { setModal('model-settings'); setMobile(false); }} />}
         <footer>
@@ -1630,8 +1647,23 @@ function App() {
           }}
         />
       )}
+      {modal === 'teammates' && (
+        <Modal title="Invite a teammate" onClose={() => setModal('')} className="teammates-dialog">
+          <div className="ui-stack">
+            <TeammateInvite
+              agentCount={(workspace.employees || []).filter((e: Employee) => e.ownerId === workspace.user.id).length}
+              workspaceName={workspace.name}
+              onChanged={() => void refresh()}
+            />
+            <TeammateList teammates={teammatesOf(workspace.humans)} onChanged={() => void refresh()} />
+          </div>
+        </Modal>
+      )}
       {modal === 'employee' && (
         <AddEmployee
+          agentCount={(workspace.employees || []).filter((e: Employee) => e.ownerId === workspace.user.id).length}
+          workspaceName={workspace.name}
+          remoteConfigured={!!workspace.capabilities?.remoteConfigured}
           project={projects.find((p) => p.id === addTo)}
           providers={providers}
           onClose={() => setModal('')}
@@ -4142,7 +4174,7 @@ function DelegationField({ enabled = false }: { enabled?: boolean }) {
     </div>
   );
 }
-function AddEmployee({ providers: knownProviders, onClose, onCreated, project }: any) {
+function AddEmployee({ providers: knownProviders, onClose, onCreated, project, agentCount, workspaceName, remoteConfigured }: any) {
   // Sign-in may have changed since the app loaded, for example during setup. Check again.
   const [providers, setProviders] = useState<any[]>(knownProviders || []);
   const chosen = useRef(false);
@@ -4198,9 +4230,15 @@ function AddEmployee({ providers: knownProviders, onClose, onCreated, project }:
         </div>
         {kind === 'human' ? (
           <div className="ui-stack">
-          <FriendsInvite onJoined={() => void onCreated('')} />
+          {!remoteConfigured && (
+            <TeammateInvite agentCount={agentCount} workspaceName={workspaceName} onChanged={() => {}} />
+          )}
           <details className="same-workspace-invite">
-            <summary>Or invite someone to use this workspace</summary>
+            <summary>Or link with a friend who has their own Abralo</summary>
+            <FriendsInvite onJoined={() => void onCreated('')} />
+          </details>
+          <details className="same-workspace-invite" hidden={!remoteConfigured} open={remoteConfigured || undefined}>
+            <summary>Invite someone to this workspace's web address</summary>
           <div className="ui-stack invite-content">
             <p>
               Invite a trusted colleague. They’ll have their own identity and private conversations.

@@ -1,0 +1,119 @@
+/* Teammates: people who join this workspace from their own browser. */
+.teammate-invite p,
+.teammate-link p {
+  margin: 0;
+}
+.check-label.teammate-share {
+  display: flex;
+  gap: 10px;
+  align-items: start;
+  cursor: pointer;
+}
+.check-label.teammate-share input {
+  flex-shrink: 0;
+  width: 16px;
+  min-height: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: var(--ink);
+}
+.teammate-share .caption {
+  display: block;
+  margin-top: 2px;
+}
+.text-button {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 3px;
+}
+.text-button:hover,
+.text-button:focus-visible {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}
+.text-button.danger-text {
+  color: var(--red);
+}
+.teammate-list {
+  margin-top: var(--section-gap);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.teammate-list h3 {
+  margin: 0 0 var(--space-2);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.teammate-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.teammate-list li + li {
+  border-top: 1px solid var(--line);
+}
+.teammate-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-areas: 'avatar name actions' 'avatar status actions';
+  column-gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+}
+.teammate-row > :first-child {
+  grid-area: avatar;
+}
+.teammate-name {
+  grid-area: name;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.teammate-row > .caption {
+  grid-area: status;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.teammate-actions {
+  grid-area: actions;
+  display: flex;
+  gap: 12px;
+}
+.teammate-confirm {
+  margin: 0 0 8px 34px;
+}
+.teammate-new-link {
+  padding: 0 0 12px 34px;
+}
+/* The sidebar's quiet way in. */
+.nav-invite {
+  display: block;
+  width: calc(100% - 16px);
+  margin: 2px 8px 0;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.nav-invite:hover,
+.nav-invite:focus-visible {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+}
