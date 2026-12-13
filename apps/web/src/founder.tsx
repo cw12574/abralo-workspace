@@ -7,7 +7,7 @@ import './founder.css';
 /**
  * A letter left at the doorway: drawn in the hand of the workspace's doorway
  * mark (1.4px square-capped line, faint ground line, one solid pixel, faint
- * fill), in the colour of the text around it.
+ * fill), in the color of the text around it.
  */
 export function LetterAtTheDoor({ size = 48 }: { size?: number }) {
   return (
