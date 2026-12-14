@@ -246,8 +246,17 @@ try {
       if (res.steps.length !== 4) throw new Error('Old work should have four steps, got ' + res.steps.length);
 
       // On a project page: the team's part of the map, and a way into the whole one.
-      await page.getByRole('button', { name: 'Website', exact: true }).first().click();
+      // Some builds open a project from its row, others from the row's menu.
+      const projectRow = page.getByRole('button', { name: 'Website', exact: true }).first();
+      await projectRow.click();
       const projectMap = page.locator('.project-map');
+      if (!(await projectMap.isVisible().catch(() => false))) {
+        await page.waitForTimeout(300);
+        if (!(await projectMap.isVisible())) {
+          await projectRow.click({ button: 'right' });
+          await page.getByRole('menuitem', { name: 'Settings and instructions' }).click();
+        }
+      }
       await expect(projectMap).toContainText('Working together today');
       await expect(projectMap.locator('.map-agent')).toHaveCount(4);
       await projectMap.scrollIntoViewIfNeeded();
