@@ -268,7 +268,10 @@ it('says when it is the first visit, and counts everything that ended', async ()
   let org = (await f.call('GET', '/organization')).json();
   expect(org.firstVisit).toBe(true);
   f.s.set('organization.visited.' + f.user.id, at(600));
-  for (let i = 0; i < 205; i++) f.run(ops, { text: 'Task ' + i }, 'Done ' + i, 'completed', 300 - i);
+  // One transaction: each commit flushes to disk, which is slow on Windows (about 1,000 here).
+  f.s.db.transaction(() => {
+    for (let i = 0; i < 205; i++) f.run(ops, { text: 'Task ' + i }, 'Done ' + i, 'completed', 300 - i);
+  })();
   org = (await f.call('GET', '/organization')).json();
   expect(org.firstVisit).toBe(false);
   expect(org.away).toHaveLength(200);
