@@ -569,7 +569,7 @@ export function OrgMap({
               );
             })}
 
-        {/* Anyone waiting for a person: a dashed line to them, labelled with how long. */}
+        {/* Anyone waiting for a person: a dashed line to them, labeled with how long. */}
         {waits.map((w) => {
           // Following one piece of work, only its own wait shows.
           if (follow && map.working[w.employeeId] !== follow) return null;
