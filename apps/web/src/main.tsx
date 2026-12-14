@@ -61,7 +61,9 @@ import './style.css';
 import { WorkspaceMark, AgentNavigationRow } from './employee-navigation';
 import { EmployeeList } from './employee-list';
 import { Avatar, Modal } from './primitives';
-import { ProjectGlyph } from './project-glyphs';
+import { HandoffGlyph, OrganizationGlyph, ProjectGlyph } from './project-glyphs';
+import { OrganizationView, ProjectMap, SHOW_ON_MAP, showOnMap, type MapIntent } from './organization';
+import { reconcileEmployeeOrder } from './employee-order';
 import {
   NewProject,
   ProjectGroup,
@@ -373,7 +375,7 @@ function App() {
         '',
     ),
     [view, setView] = useState(
-      ['connections', 'usage', 'project'].includes(localStorage.getItem('active-view') || '')
+      ['connections', 'usage', 'project', 'organization'].includes(localStorage.getItem('active-view') || '')
         ? localStorage.getItem('active-view')!
         : 'chat',
     ),
@@ -520,7 +522,9 @@ function App() {
         ? 'Connections'
         : view === 'usage'
           ? 'Usage'
-          : employee?.name || conversation?.name || 'Workspace';
+          : view === 'organization'
+            ? 'Organization'
+            : employee?.name || conversation?.name || 'Workspace';
     const unread = workspace.conversations.reduce(
       (total: number, conversation: { unread: number }) => total + conversation.unread,
       0,
@@ -771,6 +775,24 @@ function App() {
     setView('project');
     setMobile(false);
   };
+  const openOrganization = () => {
+    setPreview(null);
+    setPanelExpanded(false);
+    setThread(null);
+    setView('organization');
+    setMobile(false);
+  };
+  // "Show on map" from a conversation or a project page: open the map already following that work.
+  const [mapIntent, setMapIntent] = useState<MapIntent | null>(null);
+  useEffect(() => {
+    const show = (event: Event) => {
+      const detail = (event as CustomEvent).detail || {};
+      setMapIntent({ follow: detail.follow, select: detail.select, nonce: Date.now() });
+      openOrganization();
+    };
+    window.addEventListener(SHOW_ON_MAP, show);
+    return () => window.removeEventListener(SHOW_ON_MAP, show);
+  }, []);
   async function openMessage(messageId: string) {
     try {
       const message = await api('/messages/' + encodeURIComponent(messageId) + '?activity=summary');
@@ -1017,6 +1039,14 @@ function App() {
           <ChevronDown size={15} />
         </button>
         <nav>
+          <button
+            className={`nav-row nav-organization${view === 'organization' ? ' selected' : ''}`}
+            aria-current={view === 'organization' ? 'page' : undefined}
+            onClick={openOrganization}
+          >
+            <OrganizationGlyph size={16} />
+            <span>Organization</span>
+          </button>
           {isOwner && (
             <div className="nav-title">
               <span>Projects</span>
@@ -1321,6 +1351,14 @@ function App() {
                 <p>How much room your team has.</p>
               </div>
             </>
+          ) : view === 'organization' ? (
+            <>
+              <OrganizationGlyph size={20} />
+              <div>
+                <h1>Organization</h1>
+                <p>Everyone’s work, and what needs you.</p>
+              </div>
+            </>
           ) : openedProject ? (
             <ProjectTitle
               project={openedProject}
@@ -1444,6 +1482,26 @@ function App() {
             avatar={(id: string, name: string) => <Avatar id={id} name={name} size={24} />}
             onOpenConnections={() => setView('connections')}
           />
+        ) : view === 'organization' ? (
+          <div className="org-view">
+            <OrganizationView
+              userId={workspace.user.id}
+              projects={projects}
+              order={reconcileEmployeeOrder(
+                workspace.employees.map((e: Employee) => e.id),
+                (() => {
+                  try {
+                    return JSON.parse(localStorage.getItem(`employee-order:${workspace.user.id}`) || '[]');
+                  } catch {
+                    return [];
+                  }
+                })(),
+              )}
+              onOpen={(conversationId, threadId) => choose(conversationId, threadId || undefined)}
+              fail={setError}
+              intent={mapIntent}
+            />
+          </div>
         ) : view === 'project' ? (
           openedProject ? (
             <ProjectView
@@ -1454,6 +1512,7 @@ function App() {
               providers={providers}
               unread={employeeUnread}
               onOpenAgent={(dmId) => choose(dmId)}
+              map={<ProjectMap project={openedProject} />}
               onChanged={refresh}
               onRemoved={() => {
                 setProjectAdding(0);
@@ -3707,6 +3766,17 @@ function MessageView({
               </span>
             </button>
           )}
+          {m.handoff && !m.deletedAt && (
+            <button
+              type="button"
+              className="message-origin message-on-map"
+              title="See this piece of work on the organization map, step by step"
+              onClick={() => showOnMap({ follow: m.id })}
+            >
+              <HandoffGlyph size={12} />
+              <span>Show on map</span>
+            </button>
+          )}
           {m.editedAt && !m.deletedAt && !(m.versionCount > 1) && (
             <span className="message-edited">edited</span>
           )}
@@ -4169,6 +4239,10 @@ function Decision({ decision: d, fail }: any) {
     </div>
   );
 }
+/**
+ * Hand-offs to anyone in the workspace. It is on by default for employees on a project;
+ * the choice is only saved when someone changes the box (see `delegationChoice`).
+ */
 function DelegationField({ enabled = false }: { enabled?: boolean }) {
   const hintId = useId();
   return (
@@ -4177,9 +4251,16 @@ function DelegationField({ enabled = false }: { enabled?: boolean }) {
         <input type="checkbox" name="canDelegate" defaultChecked={enabled} aria-describedby={hintId} />
         Delegate work to other employees
       </label>
-      <p className="caption" id={hintId}>Allow this agent to hand focused tasks to your other employees.</p>
+      <p className="caption" id={hintId}>
+        Allow this agent to hand focused tasks to any of your other employees. On by default for employees on a project.
+      </p>
     </div>
   );
+}
+/** The delegation choice to save: only when it was already saved, or the box now differs from the default. */
+function delegationChoice(form: FormData, shown: boolean, saved?: boolean): { canDelegate?: boolean } {
+  const ticked = form.has('canDelegate');
+  return typeof saved === 'boolean' || ticked !== shown ? { canDelegate: ticked } : {};
 }
 function AddEmployee({ providers: knownProviders, onClose, onCreated, project, agentCount, workspaceName, remoteConfigured, onTeammatesChanged }: any) {
   // Sign-in may have changed since the app loaded, for example during setup. Check again.
@@ -4328,7 +4409,7 @@ function AddEmployee({ providers: knownProviders, onClose, onCreated, project, a
                     harness,
                     model: f.get('model'),
                     instructions: f.get('instructions'),
-                    canDelegate: f.has('canDelegate'),
+                    ...delegationChoice(f, !!project),
                   });
                 // Added from a project's +: it joins that project and shares its folder.
                 if (project)
@@ -4408,7 +4489,7 @@ function AddEmployee({ providers: knownProviders, onClose, onCreated, project, a
               Instructions
               <textarea name="instructions" rows={3} placeholder="How should this employee work?" key={'i' + template?.id} defaultValue={template?.instructions} />
             </label>
-            <DelegationField />
+            <DelegationField enabled={!!project} />
           </form>
         )}
         {(creating || created.current) && (
@@ -4490,7 +4571,8 @@ function EditEmployee({ employee: e, providers, humans, onClose, done, onManage 
         onSubmit={async (event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
-          const data = { ...Object.fromEntries(form), canDelegate: form.has('canDelegate') };
+          const { canDelegate: _box, ...fields } = Object.fromEntries(form);
+          const data = { ...fields, ...delegationChoice(form, !!e.delegatesToAnyone, e.canDelegate) };
           setSaving(true);
           setError('');
           try {
@@ -4551,7 +4633,7 @@ function EditEmployee({ employee: e, providers, humans, onClose, done, onManage 
           Instructions
           <textarea name="instructions" defaultValue={e.instructions} rows={5} />
         </label>
-        <DelegationField enabled={e.canDelegate} />
+        <DelegationField enabled={!!e.delegatesToAnyone} />
         <fieldset>
           <legend>Who can work with this employee</legend>
           <p className="caption">

@@ -36,7 +36,8 @@ it('onboards the first employee the human describes, sends nothing, and gives ag
     const first = await app.inject({ method: 'POST', url: '/api/onboarding', headers, payload });
     expect(first.statusCode).toBe(200);
     const employee = first.json();
-    expect(employee).toMatchObject({ name: 'Ada', role: 'Research', canDelegate: false });
+    expect(employee).toMatchObject({ name: 'Ada', role: 'Research' });
+    expect(employee.canDelegate).toBeUndefined();
     expect(s.user(u.id).name).toBe('Morgan');
     // Setup starts no conversation on the human's behalf.
     expect(s.messages(employee.dmId)).toHaveLength(0);

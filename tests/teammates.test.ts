@@ -191,6 +191,11 @@ it("asks the agent's owner, not the teammate, before it acts on the owner's comp
   expect(forSam.decisions.map((d: any) => d.title)).toEqual(['Which branch?']);
   const approve = await call(T, pairing, 'POST', `/api/decisions/${form.id}`, { version: 1, allow: true });
   expect(approve.status).toBe(403);
+  // The organization overview puts them under "waiting on you" for Chris, not for Sam.
+  const org = await api('GET', '/organization');
+  expect(org.waiting.map((w: any) => w.title)).toEqual(expect.arrayContaining(['Submit a form on example.com', 'Run npm install']));
+  const samsOrg = await (await call(T, pairing, 'GET', '/api/organization')).json();
+  expect(samsOrg.waiting.map((w: any) => w.title)).not.toContain('Run npm install');
 });
 
 it('lets only the agent\'s owner give it folder or repository access', async () => {
