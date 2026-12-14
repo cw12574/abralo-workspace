@@ -1,3 +1,21 @@
+# Abralo 1.1.0
+
+## New
+- **Organization.** A new page at the top of the sidebar shows your whole organization in one place: what is waiting on you, what finished while you were away, work handed between employees, and what each team is doing now.
+- **A live map of how work moves.** Project teams sit down each side, people in the middle, and work flies between them as it happens. Captions say in words what just happened, waiting shows as a dashed line to the person needed, and the more two have worked together today, the darker the line between them.
+- **Follow one piece of work** across every hand-off, from a caption, the map, a hand-off row, or the "Show on map" chip on any brief or result in a conversation.
+- **Catch up** replays everything since your last visit in about ten seconds, then sums it up. **Everyone / Teams** folds each team into one card for large organizations.
+- **Project pages** show a small map of their own team with its latest captions.
+- **Hand work to anyone.** Employees in a project can now hand work to any employee by default, not only their own project's.
+- **Try a real coding task.** A new [first coding task guide](FIRST-CODING-TASK.md) takes you from install to a first reviewed change, and a short feedback form tells us how it went.
+
+## Updated
+- Bundled agent tools: Claude Agent SDK 0.3.346, Codex 0.177.4 and OpenCode 1.19.6.
+- Visible text now uses American spelling throughout.
+
+## Fixed
+- Abralo shuts down promptly. Connections left open by an agent, or still answering when shutdown starts, no longer keep it waiting for over a minute.
+
 # Abralo 1.0.3
 
 ## New
