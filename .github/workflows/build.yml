@@ -2,6 +2,8 @@ name: Build and verify desktop packages
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   pull_request:
