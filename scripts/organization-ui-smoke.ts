@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, uid, now } from '../apps/service/src/store.js';
 import { createApp } from '../apps/service/src/app.js';
+import { recordHandoff, recordReturn } from '../apps/service/src/handoffs.js';
 
 // The organization overview with a realistic workspace: two projects and loose
 // employees, three of them working (one on a handoff), one asking for approval, a
@@ -85,6 +86,10 @@ finished(lead, 'Reply to the refund emails', 'Drafted replies to six refund emai
 const brief = store.addMessage(researcher.dmId, lead.id, lead.name, 'agent', `@${researcher.name} — Find the five most common refund reasons this month`);
 store.run("INSERT INTO outbox VALUES(?,?,?,?,'done',?)", uid(), brief.id, researcher.id, owner.id, ago(40));
 store.set('delegation.parent.' + brief.id, { runId: 'past', employeeId: lead.id });
+recordHandoff(store, {
+  id: brief.id, userId: owner.id, parentRunId: 'past', fromId: lead.id, toId: researcher.id,
+  conversationId: researcher.dmId, task: brief.text, purpose: 'research', createdAt: ago(40),
+});
 store.set('delegation.lineage.' + brief.id, [lead.id, researcher.id]);
 const answer = store.addMessage(researcher.dmId, researcher.id, researcher.name, 'agent', 'Top reasons: charged twice, forgot to cancel, missing feature, slow support, and moving to a team plan.', null, [], 'r-past');
 store.run(
@@ -92,6 +97,7 @@ store.run(
   'r-past', researcher.dmId, null, owner.id, researcher.id, brief.id, answer.id, 'completed', ago(40), ago(35), 'k',
 );
 store.set(`delegation.returned.${brief.id}.${researcher.id}`, 'm');
+recordReturn(store, brief.id, 'm', ago(35));
 store.run('INSERT OR IGNORE INTO inbox VALUES(?,?,1,?)', owner.id, answer.id, ago(35));
 
 // A connection only the human can make.
@@ -111,6 +117,10 @@ await supervisor.dispatch();
 const handoff = store.addMessage(designer.dmId, marketing.id, marketing.name, 'agent', `@${designer.name} — Design the pricing page hero, three tiers, our usual type`);
 store.run("INSERT INTO outbox VALUES(?,?,?,?,'pending',?)", uid(), handoff.id, designer.id, owner.id, now());
 store.set('delegation.parent.' + handoff.id, { messageId: marketingRun.id, employeeId: marketing.id });
+recordHandoff(store, {
+  id: handoff.id, userId: owner.id, parentRunId: '', fromId: marketing.id, toId: designer.id,
+  conversationId: designer.dmId, task: handoff.text, purpose: 'execute', createdAt: now(),
+});
 store.set('delegation.lineage.' + handoff.id, [marketing.id, designer.id]);
 await supervisor.dispatch();
 await expect.poll(() => store.one("SELECT COUNT(*) n FROM decisions WHERE state='pending'").n).toBe(1);
@@ -207,7 +217,14 @@ try {
     if (phone) await shoot(page, 'sidebar');
     await page.getByRole('button', { name: 'Organization' }).click();
     await handoffs.filter({ hasText: 'Design the pricing page hero' }).click();
-    await expect(page.locator('.conversation-header h1')).toHaveText('Website Designer');
+    // On a laptop a hand-off follows its piece of work on the map; on a phone it opens.
+    if (phone) await expect(page.locator('.conversation-header h1')).toHaveText('Website Designer');
+    else {
+      await expect(page.locator('.org-detail')).toContainText('Following one piece of work');
+      await page.getByRole('button', { name: '← Whole organization' }).click();
+      await page.locator('.org-person').filter({ hasText: 'Website Designer' }).click();
+      await expect(page.locator('.conversation-header h1')).toHaveText('Website Designer');
+    }
     if (phone) await page.getByRole('button', { name: 'Open navigation' }).click();
     await page.getByRole('button', { name: 'Organization' }).click();
     // Having visited, the list stays put while open and the next visit starts later.

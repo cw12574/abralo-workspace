@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Store, uid, now } from '../apps/service/src/store.js';
 import { createApp } from '../apps/service/src/app.js';
 import { plainLine } from '../apps/service/src/organization.js';
+import { recordHandoff, recordReturn } from '../apps/service/src/handoffs.js';
 
 vi.setConfig({ testTimeout: 30000 });
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -136,8 +137,11 @@ it('shows handoffs between employees with their state', async () => {
   const brief = f.s.addMessage(engineer.dmId, marketing.id, marketing.name, 'agent', `@${engineer.name} — Build the pricing page with three tiers`);
   // Held, so the test's supervisor does not start it before we look.
   f.s.run('INSERT INTO outbox VALUES(?,?,?,?,?,?)', uid(), brief.id, engineer.id, f.user.id, 'held', now());
-  f.s.set('delegation.parent.' + brief.id, { runId: parent.id, employeeId: marketing.id });
   f.s.set('delegation.lineage.' + brief.id, [marketing.id, engineer.id]);
+  recordHandoff(f.s, {
+    id: brief.id, userId: f.user.id, parentRunId: parent.id, fromId: marketing.id, toId: engineer.id,
+    conversationId: engineer.dmId, task: brief.text, purpose: 'execute', createdAt: now(),
+  });
 
   let org = (await f.call('GET', '/organization')).json();
   expect(org.handoffs).toEqual([
@@ -163,7 +167,7 @@ it('shows handoffs between employees with their state', async () => {
   expect(org.handoffs[0].state).toBe('working');
   expect(org.employees.find((e: any) => e.id === engineer.id).now).toMatchObject({ kind: 'handoff', text: 'Build the pricing page with three tiers' });
   f.s.transition(runId, 'completed');
-  f.s.set(`delegation.returned.${brief.id}.${engineer.id}`, 'm');
+  recordReturn(f.s, brief.id, 'm', now());
   org = (await f.call('GET', '/organization')).json();
   expect(org.handoffs[0]).toMatchObject({ state: 'done', returned: true });
 });
@@ -209,7 +213,10 @@ it('shows a handoff whose job failed before any run as failed', async () => {
   const engineer = f.hire('Engineer');
   const brief = f.s.addMessage(engineer.dmId, marketing.id, marketing.name, 'agent', `@${engineer.name} — Build it`);
   f.s.run("INSERT INTO outbox VALUES(?,?,?,?,'failed',?)", uid(), brief.id, engineer.id, f.user.id, now());
-  f.s.set('delegation.parent.' + brief.id, { employeeId: marketing.id });
+  recordHandoff(f.s, {
+    id: brief.id, userId: f.user.id, parentRunId: '', fromId: marketing.id, toId: engineer.id,
+    conversationId: engineer.dmId, task: brief.text, purpose: 'execute', createdAt: now(),
+  });
   const org = (await f.call('GET', '/organization')).json();
   expect(org.handoffs).toEqual([expect.objectContaining({ task: 'Build it', state: 'failed' })]);
 });

@@ -13,6 +13,7 @@ import type { createMaintenance } from './maintenance.js';
 import { ComputerUse } from './computer-use.js';
 import { APP_VERSION } from './version.js';
 import { delegatesToAnyone, teammates } from './projects.js';
+import { recordHandoff } from './handoffs.js';
 export async function registerWorkspaceTools(
   app: any,
   s: Store,
@@ -542,6 +543,17 @@ export async function registerWorkspaceTools(
             s.set('delegation.lineage.' + message.id, [...lineage, employeeId]);
             s.set('delegation.parent.' + message.id, { runId: run.id, employeeId: employee.id });
             s.set('delegation.purpose.' + message.id, purpose);
+            recordHandoff(s, {
+              id: message.id,
+              userId: run.user_id,
+              parentRunId: run.id,
+              fromId: employee.id,
+              toId: target.id,
+              conversationId: destination,
+              task,
+              purpose,
+              createdAt: message.createdAt || now(),
+            });
             return message;
           })();
           postingActivity(m, purpose === 'execute' ? 'Delegated' : 'Invited review');

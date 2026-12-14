@@ -1,5 +1,6 @@
 import { Store, visibleMessageSql } from './store.js';
 import { waitingItems, type WaitingItem } from './attention.js';
+import { rootOf } from './handoffs.js';
 
 // The organization overview: who is doing what, what needs the human, what finished
 // while they were away, and who handed work to whom. Everything here is read from
@@ -20,6 +21,11 @@ const endedSql = `r.state IN ('completed','failed','interrupted')
   AND NOT EXISTS (SELECT 1 FROM settings WHERE key='run.stopSource.' || r.id)
   AND (r.state<>'interrupted' OR NOT EXISTS (SELECT 1 FROM settings WHERE key='run.limit.' || r.id))
   AND NOT EXISTS (SELECT 1 FROM settings WHERE key='watch.message.' || r.message_id)`;
+/** Work the person should never see as a request: hidden prompts and quiet internal runs. */
+const shownRequestSql = `NOT EXISTS (SELECT 1 FROM settings WHERE key='message.internal.' || q.id AND value='true')
+  AND NOT EXISTS (SELECT 1 FROM settings WHERE key='run.internal.' || r.id)`;
+/** "While you were away" never reaches further back than this, however long the absence. */
+const AWAY_REACH = 7 * DAY;
 
 export type Outcome = 'completed' | 'failed' | 'interrupted';
 const outcomeText: Record<Exclude<Outcome, 'completed'>, string> = {
@@ -63,7 +69,7 @@ function requestKind(store: Store, request: any): 'routine' | 'watch' | 'handoff
     if (String(request.text).startsWith('Routine:')) return 'routine';
     if (/^(Watch|Quiet check):/.test(String(request.text))) return 'watch';
   }
-  if (request && store.setting('delegation.parent.' + request.id)) return 'handoff';
+  if (request && store.one('SELECT 1 FROM handoffs WHERE id=?', request.id)) return 'handoff';
   return 'request';
 }
 
@@ -89,6 +95,22 @@ function waitingTitle(item: WaitingItem, store: Store): string {
   const connection = store.one('SELECT label FROM connections WHERE id=?', d.connection_id);
   const tool = String(d.tool || 'An action').replace(/_/g, ' ');
   return `${tool.charAt(0).toUpperCase()}${tool.slice(1)}${connection?.label ? ` on ${connection.label}` : ''}`;
+}
+
+/**
+ * The run doing a hand-off. Usually the brief started its own run; a brief can also be
+ * handed to a run already under way (delivered mid-task or picked to handle now).
+ */
+function handoffRun(store: Store, briefId: string, toId: string) {
+  const own = store.one(
+    'SELECT id,state,updated_at,response_id FROM runs WHERE message_id=? AND employee_id=? ORDER BY created_at DESC LIMIT 1',
+    briefId,
+    toId,
+  );
+  if (own) return own;
+  const job = store.one('SELECT id FROM outbox WHERE message_id=? AND employee_id=?', briefId, toId);
+  const joined = job && (store.setting('outbox.steeredRun.' + job.id) || store.setting('outbox.deliveredRun.' + job.id));
+  return joined ? store.one('SELECT id,state,updated_at,response_id FROM runs WHERE id=?', joined) : undefined;
 }
 
 export function handoffState(run: any, outboxStatus: string | undefined): HandoffState {
@@ -127,7 +149,9 @@ export function organization(
 ) {
   const nowIso = new Date().toISOString();
   const visited = lastVisit(store, userId);
-  const from = since || visited || new Date(Date.now() - DAY).toISOString();
+  const floor = new Date(Date.now() - AWAY_REACH).toISOString();
+  const wanted = since || visited || new Date(Date.now() - DAY).toISOString();
+  const from = wanted < floor ? floor : wanted;
   const memberOf = new Set<string>(
     store.all('SELECT conversation_id id FROM members WHERE user_id=?', userId).map((r) => r.id),
   );
@@ -164,34 +188,32 @@ export function organization(
     }));
   const waitingFor = new Set(waiting.map((w) => w.employeeId).filter(Boolean));
 
-  // One query each for what everyone is doing now and the last thing each finished.
+  // What each employee is doing now and the last thing they finished: one indexed lookup
+  // each, so the cost follows the size of the team, not the size of the history.
   const inProgress = [...activeStates, ...askingStates];
-  const currentBy = new Map<string, any>();
-  for (const r of store.all(
+  const current = store.db.prepare(
     `SELECT r.*,q.id q_id,q.text q_text,q.author_id q_author FROM runs r JOIN messages q ON q.id=r.message_id
      JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=?
-     WHERE r.state IN (${inProgress.map(() => '?').join(',')})
+     WHERE r.employee_id=? AND r.state IN (${inProgress.map(() => '?').join(',')})
        AND NOT EXISTS (SELECT 1 FROM settings WHERE key='watch.message.' || r.message_id)
-     ORDER BY r.created_at DESC`,
-    userId,
-    ...inProgress,
-  ))
-    if (!currentBy.has(r.employee_id)) currentBy.set(r.employee_id, r);
+       AND ${shownRequestSql}
+     ORDER BY r.created_at DESC LIMIT 1`,
+  );
   const ended = `SELECT r.id,r.state,r.employee_id,r.conversation_id,r.thread_id,r.updated_at,r.response_id,
        q.id q_id,q.text q_text,q.author_id q_author,msg.text reply,COALESCE(i.seen=0,0) unread
      FROM runs r JOIN messages q ON q.id=r.message_id JOIN messages msg ON msg.id=r.response_id
      JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=?
      LEFT JOIN inbox i ON i.user_id=m.user_id AND i.message_id=r.response_id
-     WHERE ${endedSql} AND ${visibleMessageSql}`;
-  const lastBy = new Map<string, any>(
-    store
-      .all(
-        `SELECT * FROM (SELECT x.*,ROW_NUMBER() OVER (PARTITION BY x.employee_id ORDER BY x.updated_at DESC) n
-         FROM (${ended}) x) WHERE n=1`,
-        userId,
-      )
-      .map((r) => [r.employee_id, r]),
-  );
+     WHERE ${endedSql} AND ${visibleMessageSql} AND ${shownRequestSql}`;
+  const latest = store.db.prepare(`${ended} AND r.employee_id=? ORDER BY r.updated_at DESC LIMIT 1`);
+  const currentBy = new Map<string, any>();
+  const lastBy = new Map<string, any>();
+  for (const e of people) {
+    const now = current.get(userId, e.id, ...inProgress);
+    if (now) currentBy.set(e.id, now);
+    const last = latest.get(userId, e.id);
+    if (last) lastBy.set(e.id, last);
+  }
   const describe = (r: any) => {
     const request = { id: r.q_id, text: r.q_text, author_id: r.q_author };
     const outcome = r.state as Outcome;
@@ -256,10 +278,18 @@ export function organization(
   });
 
   // While you were away: what ended since `from`, newest first, with the true total.
-  const awayRows = store
-    .all(`${ended} AND r.updated_at>? ORDER BY r.updated_at DESC`, userId, from)
-    .filter((r) => known.has(r.employee_id));
-  let awayTotal = awayRows.length;
+  const mine = [...known.keys()];
+  const onTeam = `r.employee_id IN (${mine.map(() => '?').join(',') || "''"})`;
+  const awayRows = store.all(
+    `${ended} AND r.updated_at>? AND ${onTeam} ORDER BY r.updated_at DESC LIMIT ${AWAY_LIMIT}`,
+    userId,
+    from,
+    ...mine,
+  );
+  let awayTotal =
+    awayRows.length < AWAY_LIMIT
+      ? awayRows.length
+      : store.one(`SELECT COUNT(*) n FROM (${ended} AND r.updated_at>? AND ${onTeam})`, userId, from, ...mine).n;
   const away: any[] = awayRows.slice(0, AWAY_LIMIT).map((r) => {
     const d = describe(r);
     return {
@@ -307,46 +337,33 @@ export function organization(
   const recent = new Date(Math.min(Date.parse(from), Date.now() - 3 * DAY)).toISOString();
   const handoffs = store
     .all(
-      // A range over the settings key uses its index; every brief has exactly one such key.
-      `SELECT msg.id,msg.conversation_id,msg.text,msg.created_at,msg.author_id,st.value parent
-       FROM settings st JOIN messages msg ON msg.id=substr(st.key,19)
-       JOIN members m ON m.conversation_id=msg.conversation_id AND m.user_id=?
-       WHERE st.key>='delegation.parent.' AND st.key<'delegation.parent/'
-         AND msg.kind='agent' AND msg.deleted_at IS NULL AND ${visibleMessageSql}
-       ORDER BY msg.seq DESC LIMIT 60`,
+      `SELECT h.* FROM handoffs h JOIN members m ON m.conversation_id=h.conversation_id AND m.user_id=?
+       WHERE h.user_id=? ORDER BY h.created_at DESC LIMIT 60`,
+      userId,
       userId,
     )
+    .filter((h) => known.has(h.from_id) && known.has(h.to_id))
     .map((h) => {
-      const job = store.one('SELECT employee_id,status FROM outbox WHERE message_id=? LIMIT 1', h.id);
-      const toId = job?.employee_id || store.one('SELECT employee_id FROM conversations WHERE id=?', h.conversation_id)?.employee_id;
-      const parent = JSON.parse(h.parent || '{}');
-      const fromId = parent.employeeId || h.author_id;
-      const run = store.one(
-        'SELECT id,state,updated_at,response_id FROM runs WHERE message_id=? AND employee_id=? ORDER BY created_at DESC LIMIT 1',
-        h.id,
-        toId,
-      );
-      const lineage: string[] = store.setting('delegation.lineage.' + h.id, [fromId, toId]);
+      const run = handoffRun(store, h.id, h.to_id);
+      const job = store.one('SELECT status FROM outbox WHERE message_id=? AND employee_id=?', h.id, h.to_id);
+      const lineage: string[] = store.setting('delegation.lineage.' + h.id, [h.from_id, h.to_id]);
       const state = handoffState(run, job?.status);
       return {
         id: h.id,
-        from: { id: fromId, name: known.get(fromId)?.name || 'An employee' },
-        to: { id: toId, name: known.get(toId)?.name || 'An employee' },
+        from: { id: h.from_id, name: known.get(h.from_id)?.name || 'An employee' },
+        to: { id: h.to_id, name: known.get(h.to_id)?.name || 'An employee' },
         chain: lineage.map((id) => known.get(id)?.name || 'An employee'),
-        task: plainLine(h.text, 120),
+        chainIds: lineage,
+        task: h.task,
         state,
-        returned: !!store.setting(`delegation.returned.${h.id}.${toId}`),
-        at: run?.updated_at || h.created_at,
+        returned: !!h.returned_at,
+        at: h.returned_at || run?.updated_at || h.created_at,
+        rootId: h.root_id,
         conversationId: h.conversation_id,
         messageId: h.id,
       };
     })
-    .filter(
-      (h) =>
-        known.has(h.from.id) &&
-        known.has(h.to.id) &&
-        (['queued', 'working', 'waiting'].includes(h.state) || h.at > recent),
-    )
+    .filter((h) => ['queued', 'working', 'waiting'].includes(h.state) || h.at > recent)
     .slice(0, 12);
 
   return {
@@ -363,6 +380,181 @@ export function organization(
   };
 }
 
+/** How far back the map's trails and its catch-up replay reach. */
+const MAP_REACH = DAY;
+/** Most steps sent; a busy day is summarized by its latest. */
+const MAP_STEPS = 800;
+
+export type MapStep = {
+  at: string;
+  /** ask: a person asked an agent. handoff: an agent briefed another. return: a result came back.
+   *  reply: an agent answered the person who asked. wait: an agent needs a person. decide: they answered. */
+  kind: 'ask' | 'handoff' | 'return' | 'reply' | 'wait' | 'decide';
+  from: string;
+  to: string;
+  text: string;
+  rootId: string;
+  failed?: boolean;
+  conversationId: string;
+  threadId: string | null;
+};
+
+/**
+ * The organization as a map: the people in it, and every step of work that passed between
+ * people and agents in the last day, each tied to the original request it serves so one
+ * piece of work can be followed end to end. Only conversations the viewer belongs to count.
+ */
+export function organizationMap(store: Store, userId: string, overview: ReturnType<typeof organization>) {
+  const from = new Date(Date.now() - MAP_REACH).toISOString();
+  const roots = new Map<string, string>();
+  const root = (messageId: string) => {
+    if (!roots.has(messageId)) roots.set(messageId, rootOf(store, messageId));
+    return roots.get(messageId)!;
+  };
+  const agentIds = new Set(overview.employees.map((e) => e.id));
+  const steps: MapStep[] = [];
+
+  // People asking agents, and the answers going back to them.
+  for (const r of store.all(
+    `SELECT r.id,r.state,r.employee_id,r.conversation_id,r.thread_id,r.created_at,r.updated_at,
+       q.id q_id,q.text q_text,q.author_id q_author,msg.text reply
+     FROM runs r JOIN messages q ON q.id=r.message_id
+     JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=?
+     LEFT JOIN messages msg ON msg.id=r.response_id
+     WHERE r.updated_at>? AND q.kind='human'
+       AND NOT EXISTS (SELECT 1 FROM settings WHERE key='watch.message.' || r.message_id)
+     ORDER BY r.updated_at DESC LIMIT ?`,
+    userId,
+    from,
+    MAP_STEPS,
+  )) {
+    if (!agentIds.has(r.employee_id)) continue;
+    const base = { rootId: r.q_id, conversationId: r.conversation_id, threadId: r.thread_id };
+    if (r.created_at > from)
+      steps.push({ ...base, at: r.created_at, kind: 'ask', from: r.q_author, to: r.employee_id, text: plainLine(r.q_text, 100) });
+    if (['completed', 'failed', 'interrupted'].includes(r.state) && !store.setting('run.stopSource.' + r.id))
+      steps.push({
+        ...base,
+        at: r.updated_at,
+        kind: 'reply',
+        from: r.employee_id,
+        to: r.q_author,
+        text: r.state === 'completed' ? plainLine(r.reply, 100) || 'Answered' : outcomeText[r.state as 'failed'],
+        failed: r.state !== 'completed',
+      });
+  }
+
+  // Agents briefing agents, and their results coming back.
+  for (const h of store.all(
+    `SELECT * FROM handoffs WHERE user_id=? AND (created_at>? OR returned_at>?) ORDER BY created_at DESC LIMIT ?`,
+    userId,
+    from,
+    from,
+    MAP_STEPS,
+  )) {
+    if (!agentIds.has(h.from_id) || !agentIds.has(h.to_id)) continue;
+    const base = { rootId: h.root_id, conversationId: h.conversation_id, threadId: null };
+    if (h.created_at > from) steps.push({ ...base, at: h.created_at, kind: 'handoff', from: h.from_id, to: h.to_id, text: h.task });
+    if (h.returned_at > from) {
+      const result = store.one('SELECT text,conversation_id,thread_id FROM messages WHERE id=?', h.result_message_id);
+      steps.push({
+        rootId: h.root_id,
+        conversationId: result?.conversation_id || h.conversation_id,
+        threadId: result?.thread_id || null,
+        at: h.returned_at,
+        kind: 'return',
+        from: h.to_id,
+        to: h.from_id,
+        text: plainLine(result?.text, 100) || 'Sent back',
+      });
+    }
+  }
+
+  // Agents asking people for a decision or an answer, and the answers.
+  for (const d of store.all(
+    `SELECT d.id,d.user_id,d.state,d.data,d.resolution,d.created_at,d.settled_at,
+       r.employee_id,r.message_id,r.conversation_id,r.thread_id
+     FROM decisions d JOIN runs r ON r.id=d.run_id
+     JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=?
+     WHERE d.user_id IS NOT NULL AND (d.created_at>? OR d.settled_at>?)
+     ORDER BY d.created_at DESC LIMIT ?`,
+    userId,
+    from,
+    from,
+    MAP_STEPS,
+  )) {
+    if (!agentIds.has(d.employee_id)) continue;
+    let data: any = {};
+    let resolution: any = {};
+    try {
+      data = JSON.parse(d.data || '{}');
+      resolution = JSON.parse(d.resolution || '{}') || {};
+    } catch {}
+    const title =
+      data.kind === 'question'
+        ? plainLine(data.questions?.[0]?.question || data.title, 100) || 'A question'
+        : plainLine(data.title && !/^[A-Za-z_]+$/.test(data.title) ? data.title : '', 100) || 'Permission to go on';
+    const base = { rootId: root(d.message_id), conversationId: d.conversation_id, threadId: d.thread_id };
+    if (d.created_at > from)
+      steps.push({ ...base, at: d.created_at, kind: 'wait', from: d.employee_id, to: d.user_id, text: title });
+    if (d.settled_at > from && ['resolved', 'declined'].includes(d.state))
+      steps.push({
+        ...base,
+        at: d.settled_at,
+        kind: 'decide',
+        from: d.user_id,
+        to: d.employee_id,
+        text: data.kind === 'question' ? 'Answered' : resolution.allow === false || d.state === 'declined' ? 'Declined' : 'Approved',
+      });
+  }
+  for (const s of steps) if (s.kind === 'ask' || s.kind === 'reply') s.rootId = root(s.rootId);
+  steps.sort((a, b) => a.at.localeCompare(b.at));
+  const kept = steps.slice(-MAP_STEPS);
+
+  // Each piece of work is named by the request that started it.
+  const titles: Record<string, string> = {};
+  for (const id of new Set(kept.map((s) => s.rootId))) {
+    const m = store.one('SELECT text,author_id FROM messages WHERE id=?', id);
+    titles[id] = plainLine(m?.text, 90) || 'A piece of work';
+  }
+
+  // What each agent is on now, as the piece of work it belongs to.
+  const working: Record<string, string> = {};
+  for (const e of overview.employees)
+    if (e.now?.runId) {
+      const r = store.one('SELECT message_id FROM runs WHERE id=?', e.now.runId);
+      if (r) {
+        working[e.id] = root(r.message_id);
+        titles[working[e.id]] ??= e.now.text;
+      }
+    }
+
+  // Who an agent is waiting for right now. Approvals belong to the person who owns the run.
+  const waits = overview.waiting
+    .filter((w) => w.employeeId)
+    .map((w) => ({ employeeId: w.employeeId!, userId, since: w.at, title: w.title }));
+
+  // Everyone the viewer works alongside: themselves, and anyone sharing a conversation.
+  const people = store
+    .all(
+      `SELECT DISTINCT h.id,h.name FROM humans h WHERE h.id=? OR h.id IN (
+         SELECT m2.user_id FROM members m2 WHERE m2.conversation_id IN (SELECT conversation_id FROM members WHERE user_id=?))`,
+      userId,
+      userId,
+    )
+    .map((h) => ({ id: h.id, name: h.name, you: h.id === userId }));
+  const known = new Set([...people.map((p) => p.id), ...agentIds]);
+
+  return {
+    lastVisit: lastVisit(store, userId),
+    people,
+    steps: kept.filter((s) => known.has(s.from) && known.has(s.to)),
+    titles,
+    working,
+    waits,
+  };
+}
+
 export function registerOrganizationRoutes(
   app: any,
   store: Store,
@@ -373,7 +565,9 @@ export function registerOrganizationRoutes(
     const since = typeof req.query?.since === 'string' && !Number.isNaN(Date.parse(req.query.since))
       ? new Date(req.query.since).toISOString()
       : null;
-    return organization(store, user(req).id, isDismissed, since);
+    const overview = organization(store, user(req).id, isDismissed, since);
+    // The map rides along when asked for, so the page draws from one consistent read.
+    return req.query?.map ? { ...overview, map: organizationMap(store, user(req).id, overview) } : overview;
   });
   app.post('/api/organization/visited', async (req: any) => markVisited(store, user(req).id));
 }

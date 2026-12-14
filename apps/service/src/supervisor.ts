@@ -11,6 +11,7 @@ import { OpenCodeAdapter } from './adapters/opencode.js';
 import { ProviderLimitError, providerLimitFromError, exhaustedReset, type LimitWindow } from './adapters/provider-limit.js';
 import { taskFolder, checkpoint, releaseTaskFolder } from './task-context.js';
 import { recordEndedRun } from './attention.js';
+import { recordReturn } from './handoffs.js';
 import type { WorkspaceAccess } from './workspace-access.js';
 import { collaborationInstructions } from './collaboration.js';
 import { delegatesToAnyone, projectGuidance, teammates } from './projects.js';
@@ -313,6 +314,7 @@ export class Supervisor {
         origin.thread_id || parentRun.message_id,
       );
       s.set(callbackKey, message.id);
+      recordReturn(s, requestId, message.id, message.createdAt || now());
       s.set(
         'delegation.purpose.' + message.id,
         s.setting('delegation.purpose.' + parentRun.message_id, 'execute'),
