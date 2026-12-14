@@ -61,8 +61,8 @@ import './style.css';
 import { WorkspaceMark, AgentNavigationRow } from './employee-navigation';
 import { EmployeeList } from './employee-list';
 import { Avatar, Modal } from './primitives';
-import { OrganizationGlyph, ProjectGlyph } from './project-glyphs';
-import { OrganizationView } from './organization';
+import { HandoffGlyph, OrganizationGlyph, ProjectGlyph } from './project-glyphs';
+import { OrganizationView, ProjectMap, SHOW_ON_MAP, showOnMap, type MapIntent } from './organization';
 import { reconcileEmployeeOrder } from './employee-order';
 import {
   NewProject,
@@ -781,6 +781,17 @@ function App() {
     setView('organization');
     setMobile(false);
   };
+  // "Show on map" from a conversation or a project page: open the map already following that work.
+  const [mapIntent, setMapIntent] = useState<MapIntent | null>(null);
+  useEffect(() => {
+    const show = (event: Event) => {
+      const detail = (event as CustomEvent).detail || {};
+      setMapIntent({ follow: detail.follow, select: detail.select, nonce: Date.now() });
+      openOrganization();
+    };
+    window.addEventListener(SHOW_ON_MAP, show);
+    return () => window.removeEventListener(SHOW_ON_MAP, show);
+  }, []);
   async function openMessage(messageId: string) {
     try {
       const message = await api('/messages/' + encodeURIComponent(messageId) + '?activity=summary');
@@ -1470,6 +1481,7 @@ function App() {
               )}
               onOpen={(conversationId, threadId) => choose(conversationId, threadId || undefined)}
               fail={setError}
+              intent={mapIntent}
             />
           </div>
         ) : view === 'project' ? (
@@ -1482,6 +1494,7 @@ function App() {
               providers={providers}
               unread={employeeUnread}
               onOpenAgent={(dmId) => choose(dmId)}
+              map={<ProjectMap project={openedProject} />}
               onChanged={refresh}
               onRemoved={() => {
                 setProjectAdding(0);
@@ -3715,6 +3728,17 @@ function MessageView({
               <span>
                 posted in <strong>{originLabel}</strong>
               </span>
+            </button>
+          )}
+          {m.handoff && !m.deletedAt && (
+            <button
+              type="button"
+              className="message-origin message-on-map"
+              title="See this piece of work on the organization map, step by step"
+              onClick={() => showOnMap({ follow: m.id })}
+            >
+              <HandoffGlyph size={12} />
+              <span>Show on map</span>
             </button>
           )}
           {m.editedAt && !m.deletedAt && !(m.versionCount > 1) && (

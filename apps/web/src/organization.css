@@ -302,3 +302,517 @@
     animation: none;
   }
 }
+
+/* ── The map: teams down each side, people in the middle, work passing between them ── */
+.org-page.has-map {
+  max-width: 1440px;
+  gap: var(--space-4);
+  padding-top: var(--space-4);
+}
+.org-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 28px;
+}
+.org-catch-up {
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 11px;
+  background: var(--raised);
+  font-size: 13px;
+  color: var(--ink);
+}
+.org-replay-summary {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  padding: 9px 12px;
+  font-size: 14px;
+}
+.org-replay-summary .quiet-button {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+}
+.org-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: var(--space-6);
+  align-items: start;
+}
+.org-stage {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.org-panel {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+}
+.org-sections {
+  display: grid;
+  gap: var(--space-8);
+}
+.org-map {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  overflow: hidden;
+}
+.org-map-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
+.org-map-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.org-map-replay-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--ink);
+  animation: org-breathe 1.2s ease-in-out infinite;
+}
+.org-map-zoom.segmented {
+  margin: 0 0 0 auto;
+  flex-wrap: nowrap;
+  padding: 2px;
+}
+.org-map-zoom.segmented button {
+  min-width: 70px;
+  padding: 2px 10px;
+  text-transform: none;
+}
+.org-map-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: inherit;
+  user-select: none;
+}
+.org-map-svg text {
+  dominant-baseline: central;
+  fill: var(--ink);
+}
+.map-people-ring {
+  fill: none;
+  stroke: var(--line);
+  stroke-dasharray: 2 4;
+}
+.map-people-label {
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-anchor: middle;
+  fill: var(--muted) !important;
+}
+.map-card > rect {
+  fill: var(--raised);
+  stroke: var(--line);
+}
+.map-card.is-folded {
+  cursor: pointer;
+}
+.map-card.is-folded:hover > rect {
+  stroke: var(--muted);
+}
+.map-card.is-dim {
+  opacity: 0.45;
+}
+.map-card-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.map-card-count {
+  font-size: 11.5px;
+  text-anchor: end;
+  fill: var(--muted) !important;
+}
+.map-card-count.is-start {
+  text-anchor: start;
+}
+.map-trail {
+  fill: none;
+  stroke: var(--ink);
+  transition: opacity 160ms ease;
+}
+.map-story path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.6;
+  opacity: 0.85;
+}
+.map-story.is-wait path {
+  stroke-dasharray: 4 4;
+}
+.map-story circle {
+  fill: var(--ink);
+}
+.map-story text {
+  fill: var(--paper) !important;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+.map-wait path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.4;
+  stroke-dasharray: 4 4;
+}
+.map-pill rect {
+  fill: var(--raised);
+  stroke: var(--ink);
+}
+.map-pill text {
+  font-size: 11.5px;
+  font-weight: 500;
+  text-anchor: middle;
+}
+.map-token {
+  cursor: pointer;
+}
+.map-token rect {
+  fill: var(--raised);
+  stroke: var(--ink);
+  stroke-width: 1.4;
+}
+.map-token.is-solid rect {
+  fill: var(--ink);
+}
+.map-person,
+.map-agent {
+  cursor: pointer;
+  transition: opacity 160ms ease;
+}
+.map-person.is-dim,
+.map-agent.is-dim {
+  opacity: 0.3;
+}
+.map-person circle {
+  fill: var(--raised);
+  stroke: var(--ink);
+  stroke-width: 1.3;
+}
+.map-person.is-selected circle {
+  stroke-width: 2.4;
+}
+.map-person-initial {
+  font-size: 13px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+.map-person-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  text-anchor: middle;
+}
+.map-badge rect {
+  fill: var(--ink);
+}
+.map-badge text {
+  fill: var(--paper) !important;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+.map-agent-hit {
+  fill: transparent;
+}
+.map-agent:hover .map-agent-hit,
+.map-agent.is-selected .map-agent-hit {
+  fill: var(--side);
+}
+.map-agent-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.3;
+}
+.map-agent.is-working .map-agent-ring {
+  animation: org-breathe 1.8s ease-in-out infinite;
+}
+.map-agent.is-waiting .map-agent-ring {
+  stroke: var(--ink);
+  stroke-dasharray: 3 3;
+}
+.map-agent-name {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.map-agent.is-idle .map-agent-name {
+  fill: var(--muted) !important;
+  font-weight: 400;
+}
+.map-agent.is-selected .map-agent-name {
+  font-weight: 600;
+}
+.map-empty {
+  font-size: 13.5px;
+  text-anchor: middle;
+  fill: var(--muted) !important;
+}
+@keyframes org-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Captions: what just happened, in words, each starting with the map's own mark. */
+.org-captions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1px;
+  font-size: 13.5px;
+}
+.org-captions button {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.org-captions li:first-child button {
+  color: var(--ink);
+}
+.org-captions button:hover,
+.org-captions button:focus-visible {
+  background: var(--side);
+  color: var(--ink);
+}
+.org-caption-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.org-captions time {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.map-mark {
+  flex: none;
+  vertical-align: -1px;
+}
+
+/* The panel beside the map, when it shows one person or one piece of work. */
+.org-detail {
+  display: grid;
+  gap: var(--space-2);
+}
+.org-back {
+  justify-self: start;
+  color: var(--muted);
+  font-size: 13px;
+}
+.org-back:hover {
+  color: var(--ink);
+}
+.org-detail-kicker,
+.org-detail-head {
+  margin: var(--space-4) 0 0;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.org-detail-title {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.3;
+}
+.org-detail .caption {
+  margin: 0;
+}
+.org-detail-who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.org-detail-human {
+  width: 32px;
+  height: 32px;
+}
+.org-detail-now {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  margin-top: var(--space-2);
+}
+.org-detail-open {
+  justify-self: start;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 11px;
+  background: var(--raised);
+  font-size: 13px;
+}
+.org-mini {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1px;
+}
+.org-mini button {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  margin: 0 -8px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.org-mini button:hover,
+.org-mini button:focus-visible {
+  background: var(--side);
+}
+.org-mini small {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.org-steps {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 13.5px;
+}
+.org-steps li > button,
+.org-steps li.is-now {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  margin: 0 -8px;
+  border-radius: 8px;
+}
+.org-steps li > button:hover {
+  background: var(--side);
+}
+.org-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  margin-top: 1px;
+}
+.org-steps li.is-now .org-step-num {
+  background: none;
+  border: 1.3px solid var(--ink);
+  color: var(--ink);
+  line-height: 15.5px;
+  animation: org-breathe 1.6s ease-in-out infinite;
+}
+.org-steps time {
+  display: block;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+@media (max-width: 1100px) {
+  .org-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .org-panel {
+    position: static;
+  }
+}
+@media (max-width: 760px) {
+  /* On a phone what needs you comes first; the folded map follows. */
+  .org-page.has-map {
+    padding: var(--space-4) 14px 40px;
+  }
+  .org-layout {
+    display: flex;
+    flex-direction: column-reverse;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-agent.is-working .map-agent-ring,
+  .org-map-replay-dot,
+  .org-steps li.is-now .org-step-num {
+    animation: none;
+  }
+}
+
+/* Switching between Everyone and Teams fades the new picture in rather than jumping. */
+.map-layer {
+  animation: map-in 240ms ease-out;
+}
+@keyframes map-in {
+  from {
+    opacity: 0;
+  }
+}
+/* Everyone on the map can be reached with the keyboard; the ring shows where you are. */
+.org-map-svg [role='button'] {
+  outline: none;
+}
+.map-agent:focus-visible .map-agent-hit {
+  fill: var(--side);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.map-person:focus-visible circle {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+.map-card.is-folded:focus-visible > rect {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.org-map-skip {
+  margin-left: 6px;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.org-map-skip:hover {
+  color: var(--ink);
+}
+/* On a project page: the team's part of the map, under the team list. */
+.project-map .org-map {
+  margin-top: var(--space-2);
+}
+.project-map .org-captions {
+  margin-top: var(--space-2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-layer {
+    animation: none;
+  }
+}

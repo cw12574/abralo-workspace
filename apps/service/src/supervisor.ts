@@ -11,6 +11,7 @@ import { OpenCodeAdapter } from './adapters/opencode.js';
 import { ProviderLimitError, providerLimitFromError, exhaustedReset, type LimitWindow } from './adapters/provider-limit.js';
 import { taskFolder, checkpoint, releaseTaskFolder } from './task-context.js';
 import { recordEndedRun } from './attention.js';
+import { recordReturn } from './handoffs.js';
 import type { WorkspaceAccess } from './workspace-access.js';
 import { collaborationInstructions } from './collaboration.js';
 import { delegatesToAnyone, projectGuidance, teammates } from './projects.js';
@@ -304,6 +305,9 @@ export class Supervisor {
     if (!text?.trim()) return;
     s.db.transaction(() => {
       const child = s.employee(childEmployeeId);
+      // Recorded first, so the message arrives already marked as a returned result.
+      const resultId = uid();
+      recordReturn(s, requestId, resultId, now());
       const message = s.addMessage(
         origin.conversation_id,
         childEmployeeId,
@@ -311,6 +315,10 @@ export class Supervisor {
         'agent',
         text,
         origin.thread_id || parentRun.message_id,
+        [],
+        null,
+        false,
+        resultId,
       );
       s.set(callbackKey, message.id);
       s.set(

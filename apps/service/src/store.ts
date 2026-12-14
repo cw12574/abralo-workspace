@@ -15,6 +15,7 @@ import type {
 import { validTransition } from '../../../packages/contracts/src/index.js';
 import * as schema from './schema.js';
 import { migrateAgentCapabilities } from './agent-capabilities.js';
+import { migrateHandoffs } from './handoffs.js';
 export const uid = () => randomUUID();
 export const now = () => new Date().toISOString();
 // Messages replaced by editing and resending an earlier message stay saved but out of view.
@@ -113,6 +114,7 @@ export class Store {
     this.orm = drizzle(this.db, { schema });
     this.bus.setMaxListeners(0);
     this.migrate();
+    migrateHandoffs(this);
     this.replay = new EventReplay(this);
     simplifyWorkspace(this);
     migrateAgentCapabilities(this);
@@ -430,6 +432,11 @@ export class Store {
       editedAt: row.edited_at || undefined,
       deletedAt: row.deleted_at || undefined,
       runId: row.run_id,
+      // A brief one agent sent another, or the result that came back: it can be shown on the map.
+      ...(row.kind === 'agent' &&
+      this.one('SELECT 1 FROM handoffs WHERE id=? OR result_message_id=?', row.id, row.id)
+        ? { handoff: true }
+        : {}),
       ...(row.version
         ? {
             version: row.version,

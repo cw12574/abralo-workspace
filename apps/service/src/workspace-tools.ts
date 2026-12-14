@@ -13,6 +13,7 @@ import type { createMaintenance } from './maintenance.js';
 import { ComputerUse } from './computer-use.js';
 import { APP_VERSION } from './version.js';
 import { delegatesToAnyone, teammates } from './projects.js';
+import { recordHandoff } from './handoffs.js';
 export async function registerWorkspaceTools(
   app: any,
   s: Store,
@@ -520,6 +521,19 @@ export async function registerWorkspaceTools(
           const operation = hash(run.id + destination + employeeId + task);
           if (s.setting('delegated.' + operation)) return result({ status: 'Already delegated' });
           const m = s.db.transaction(() => {
+            // Recorded first, so the brief arrives already marked as a hand-off.
+            const briefId = uid();
+            recordHandoff(s, {
+              id: briefId,
+              userId: run.user_id,
+              parentRunId: run.id,
+              fromId: employee.id,
+              toId: target.id,
+              conversationId: destination,
+              task,
+              purpose,
+              createdAt: now(),
+            });
             const message = s.addMessage(
               destination,
               employee.id,
@@ -527,6 +541,10 @@ export async function registerWorkspaceTools(
               'agent',
               `@${target.name} — ${task}`,
               null,
+              [],
+              null,
+              false,
+              briefId,
             );
             s.run(
               'INSERT INTO outbox VALUES(?,?,?,?,?,?)',
