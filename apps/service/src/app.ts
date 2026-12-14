@@ -56,7 +56,8 @@ import { registerOperations } from './operations.js';
 import { quotaForecasts } from './usage.js';
 import { createMaintenance, type MaintenanceConfig } from './maintenance.js';
 import { registerEmployeeOrderRoutes } from './employee-order.js';
-import { ProjectCreate, createProject, listProjects, registerProjectRoutes } from './projects.js';
+import { ProjectCreate, createProject, delegatesToAnyone, listProjects, registerProjectRoutes } from './projects.js';
+import { registerOrganizationRoutes } from './organization.js';
 import { ComputerUse } from './computer-use.js';
 import type { GitHubRepos } from './github-repos.js';
 import { APP_VERSION } from './version.js';
@@ -565,6 +566,8 @@ if ($selected) { [Console]::WriteLine($selected) }
         value.attentionUnread = needs.get(value.dmId) || 0;
         value.attentionReadable = readable.has(value.dmId);
         value.markedUnread = !!value.dmId && isMarkedUnread(store, u.id, value.dmId);
+        // What the agent may do now, whether chosen or by default; canDelegate is only a saved choice.
+        value.delegatesToAnyone = delegatesToAnyone(store, value);
         return value;
       });
     const ownedEmployees = store
@@ -1697,6 +1700,7 @@ if ($selected) { [Console]::WriteLine($selected) }
   const dispatchTimer = setInterval(() => void supervisor.dispatch(), 5000);
   dispatchTimer.unref();
   registerEmployeeOrderRoutes(app, store);
+  registerOrganizationRoutes(app, store, user, (action) => broker.actions.isDismissed(action));
   registerProjectRoutes(app, store, {
     owner,
     access,
@@ -1867,10 +1871,38 @@ if ($selected) { [Console]::WriteLine($selected) }
       return reply.sendFile('index.html');
     });
   }
+  // Closing waits for every open connection to end. Node closes the idle keep-alive
+  // ones, but not two kinds: one still answering a request when closing starts (it
+  // stays open for the 72-second keep-alive afterwards), and one a client opened
+  // but never sent a request on, such as an agent's tool client that stopped while
+  // connecting (it stays open until the client goes). Either held shutdown, at
+  // random, for longer than a minute. End both: let answers finish, then close.
+  let closing = false;
+  const sockets = new Set<import('node:net').Socket>();
+  const answering = new Set<import('node:http').ServerResponse>();
+  app.server.on('connection', (socket) => {
+    if (closing) return socket.destroy();
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
+  app.server.on('request', (_req, res) => {
+    answering.add(res);
+    res.once('close', () => answering.delete(res));
+  });
   // Phone calls hold connections open (live updates); end them before the server waits on them.
   app.addHook('preClose', async () => {
+    closing = true;
     clearInterval(awakeTimer);
     keepAwake.release();
+    const busy = new Set<unknown>();
+    for (const res of answering) {
+      const socket = res.socket;
+      if (!socket) continue;
+      busy.add(socket);
+      if (!res.headersSent) res.shouldKeepAlive = false;
+      else res.once('finish', () => socket.end());
+    }
+    for (const socket of sockets) if (!busy.has(socket)) socket.destroy();
     await phones.close();
   });
   app.addHook('onClose', async () => {

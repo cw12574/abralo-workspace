@@ -74,6 +74,19 @@ function saveProject(store: Store, project: Project) {
   );
 }
 
+/**
+ * Whether an employee may hand work to anyone in the workspace. A saved choice always wins;
+ * with none saved, employees on a project may. Project teammates can always hand work to
+ * each other (see teammates).
+ */
+export function delegatesToAnyone(
+  store: Store,
+  employee: { canDelegate?: boolean; projectId?: string; remote?: unknown },
+): boolean {
+  if (typeof employee.canDelegate === 'boolean') return employee.canDelegate;
+  return !employee.remote && !!getProject(store, employee.projectId);
+}
+
 /** The other active agents on an employee's project, in the order they joined. */
 export function teammates(store: Store, employee: Pick<Employee, 'id' | 'ownerId'> & { projectId?: string }) {
   if (!employee.projectId || !getProject(store, employee.projectId)) return [];

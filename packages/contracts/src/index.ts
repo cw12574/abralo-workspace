@@ -22,7 +22,8 @@ export const EmployeeInput = z.object({
   cwd: z.string().max(2000).default(''),
   instructions: z.string().max(16000).default(''),
   permissionMode: z.enum(['auto', 'ask', 'bypass']).default('auto'),
-  canDelegate: z.boolean().default(false),
+  // Unset means no saved choice: see delegatesToAnyone in projects.ts.
+  canDelegate: z.boolean().optional(),
 });
 export type RunState =
   | 'accepted'
@@ -120,6 +121,8 @@ export interface Message {
   versionCount?: number;
   /** The message went to an agent, so editing can resend it. */
   resendable?: boolean;
+  /** A brief one agent handed another, or the result it sent back. */
+  handoff?: boolean;
 }
 export interface Activity {
   id: string;
