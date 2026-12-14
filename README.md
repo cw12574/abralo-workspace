@@ -1,101 +1,90 @@
 # Abralo
 
-**A local workspace for your AI coding agents.**
+**Run an organization of AI agents with a small team.**
 
 [![Build](https://github.com/cw12574/abralo-workspace/actions/workflows/build.yml/badge.svg)](https://github.com/cw12574/abralo-workspace/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/cw12574/abralo-workspace)](https://github.com/cw12574/abralo-workspace/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Abralo brings the coding agents you already use into one workspace. Give each one a role and conversation, point it at a project, and keep its work easy to inspect. Agents run through Claude Code, Codex or OpenCode using your own sign-in. Your workspace stays on your computer; prompts and relevant task context go to the provider you choose.
+Abralo is a free, open-source app that gives you a team of AI employees. Each one has a name, a job and its own conversation. They do real work on your projects, using the AI coding agents you already have: Claude Code, Codex or OpenCode.
 
-![An Abralo conversation with an employee](docs/preview/images/conversation.png)
+It's for founders and small teams who want AI doing real work, without losing track of what it did. Abralo runs on your own computer and signs in with your own AI account. Nothing it does outside your computer happens without your approval.
 
-**[Download](https://github.com/cw12574/abralo-workspace/releases/latest)** · **[Getting started](docs/preview/START-HERE.md)** · **[Try a coding task](docs/preview/FIRST-CODING-TASK.md)** · **[Share first-run feedback](https://github.com/cw12574/abralo-workspace/issues/new?template=first_run_feedback.yml)** · **[Release notes](docs/preview/RELEASE-NOTES.md)** · **[Abralo Cloud](https://abralo.com)** (hosted for you)
+![A conversation with an AI employee in Abralo](docs/preview/images/conversation.png)
 
-## Features
+**[Download](https://github.com/cw12574/abralo-workspace/releases/latest)** · **[Getting started](docs/preview/START-HERE.md)** · **[Try a coding task](docs/preview/FIRST-CODING-TASK.md)** · **[Share feedback](https://github.com/cw12574/abralo-workspace/issues/new?template=first_run_feedback.yml)** · **[Release notes](docs/preview/RELEASE-NOTES.md)**
 
-- **A team of AI employees.** Each has a name, a role and its own conversation. Start with one, from a ready-made template or your own description, and add more when you need them.
-- **Bring your own agent.** Claude Code, Codex and OpenCode are bundled and use your existing sign-in. Abralo never picks a model API you did not choose.
-- **Connected tools, with approvals.** Stripe and Railway through their official MCP servers, Gmail with your own Google OAuth client, and other services found in the public MCP registry. Any change to the outside world waits for your approval and is never blindly repeated.
-- **Safe with your work.** Git tasks run in their own worktree, agents get an isolated browser per run, and desktop control (Windows) needs a time-limited permission you can revoke.
+## What it does
 
-## Try it on a real coding task
+- **AI employees, not chat tabs.** Give each employee a role, from a ready-made template or your own description. Each one remembers its own conversation and work.
+- **Projects.** Point Abralo at a folder or a GitHub repository. It suggests a small team, and that team shares the project's files and notes.
+- **Your own AI account.** Employees run on Claude Code, Codex or OpenCode, signed in with your account. You can mix them, one engine per employee.
+- **Approval before anything leaves your computer.** Employees can use services like Stripe, Railway and Gmail. A deploy, an email or a payment waits for you to say yes, and is never repeated by accident. Agents never see your API keys.
+- **Keeps working while you're away.** Run tasks on a schedule, watch web pages for changes, and check in from your phone. Work continues as long as your computer is on.
+- **Safe with your code.** In a Git project, each task works on its own copy of your code (a "worktree"), so your unsaved changes are never touched.
 
-After setup, choose **Start a project** in the sidebar and pick a local folder or GitHub repository. Start with an agent in **Ask** permission mode and give it a small task you can review. For example:
+**New on main, coming in the next release:** the **Organization** page. It's a live map of who is working on what, which employee handed work to which, and what's waiting for you. You can follow any piece of work from start to finish, or replay what happened while you were away.
 
-> Read this project’s README and tests. Find one small bug or missing test, explain your proposed change, then wait for me before editing. After I approve the plan, make the change, run the relevant checks, and summarize the files changed and results.
+![The Organization map: project teams down each side, people in the middle, and work moving between them](docs/preview/images/organization.png)
 
-This lets you see how Abralo works with your actual project and your chosen coding agent. In a Git repository, Abralo gives the task its own worktree from the latest commit; it does not copy or overwrite uncommitted changes in your original checkout. Worktrees are for keeping edits separate, not a security boundary. Review the agent’s changes and check results yourself. See the [first coding task guide](docs/preview/FIRST-CODING-TASK.md) for the complete walkthrough.
+## Get started
 
-## Install
+### 1. Download and install
 
-Download the archive for your platform from the [latest release](https://github.com/cw12574/abralo-workspace/releases/latest) and follow [Getting started](docs/preview/START-HERE.md).
+You need Windows 10 or 11, a Mac or Linux, about 2 GB of free space, and an account for Claude Code, Codex (a ChatGPT account) or OpenCode.
 
-| Platform | Archive | Install |
+Download the file for your computer from the [latest release](https://github.com/cw12574/abralo-workspace/releases/latest), unpack it, open a terminal in that folder and run:
+
+| Your computer | Download | Run |
 | --- | --- | --- |
-| Windows 10/11 x64 | `abralo-windows-x64.tar.gz` | `powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 -ReleaseDirectory .` |
-| macOS, Apple silicon | `abralo-macos-arm64.tar.gz` | `xattr -dr com.apple.quarantine . && ./runtime/node scripts/install-posix.mjs` |
-| macOS, Intel | `abralo-macos-x64.tar.gz` | as above |
-| Linux x64 | `abralo-linux-x64.tar.gz` | `./runtime/node scripts/install-posix.mjs` |
+| Windows 10/11 | `abralo-windows-x64.tar.gz` | `powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 -ReleaseDirectory .` |
+| Mac with Apple silicon (M1 or later) | `abralo-macos-arm64.tar.gz` | `xattr -dr com.apple.quarantine . && ./runtime/node scripts/install-posix.mjs` |
+| Mac with Intel | `abralo-macos-x64.tar.gz` | same as above |
+| Linux | `abralo-linux-x64.tar.gz` | `./runtime/node scripts/install-posix.mjs` |
 
-Each archive bundles its own Node.js runtime, Chromium and the agent CLIs. No administrator rights, Docker or Electron are needed. Builds are not yet code-signed; verify downloads against `SHA256SUMS` in the release.
+Everything Abralo needs comes in the download, and you don't need administrator rights. The builds aren't code-signed yet, so your computer will ask you to confirm. [Getting started](docs/preview/START-HERE.md) walks through each step, including how to check the download.
 
-## How it works
+### 2. Your first few minutes
 
-Abralo is a local web app: a Node.js service with a SQLite database serves a React interface to your browser on `http://127.0.0.1:4317`.
+1. Open **Abralo** and tell it your name.
+2. Create your first employee. Pick a ready-made one, or describe what you want help with.
+3. Choose **Sign in** to connect Claude Code, Codex or OpenCode, and finish in the browser tab that opens.
+4. You land in the employee's conversation, with a suggested first request ready to send.
 
-```
-apps/service       Fastify service: API, supervisor, agent adapters, connections, SQLite store
-apps/web           React + Vite interface
-packages/contracts Shared types and activity helpers
-packages/host      Platform helpers: data directory, process launch, executables
-scripts/           Packaging, installers, launcher, maintenance and end-to-end checks
-tests/             Vitest suite
-```
+### 3. Try it on your own code
 
-The supervisor runs each employee's turns through an adapter for its engine (`apps/service/src/adapters`). Agents reach Abralo's own tools (team, memory, connections, browser) through an in-process MCP server. Outside actions are recorded as durable approvals before anything runs.
+Choose **Start a project** in the sidebar and pick a folder or GitHub repository. Keep the employee in **Ask** mode, so it checks with you before doing anything restricted, and give it a small task you can review. For example:
 
-## Develop
+> Read this project's README and tests. Find one small bug or missing test, explain your proposed change, then wait for me before editing. After I approve the plan, make the change, run the relevant checks, and summarize the files changed and results.
 
-Requirements: Node.js 24.16+ (24.x) and pnpm 10.33.4.
+The [first coding task guide](docs/preview/FIRST-CODING-TASK.md) has the full walkthrough. Got stuck, or got a useful result? [Tell us how it went](https://github.com/cw12574/abralo-workspace/issues/new?template=first_run_feedback.yml).
+
+## Your data and privacy
+
+- **It stays on your computer.** Your conversations, files and settings live on your machine. Only your requests, and the context a task needs, go to the AI provider you chose.
+- **No tracking.** Abralo sends nothing to us.
+- **Your passwords and keys stay yours.** You sign in to AI providers in their own windows, and keys go into a locked vault, never into chat.
+- **You decide.** Employees can only do what you allow them to do. Start new ones in **Ask** mode.
+
+Read [access and privacy](docs/preview/ACCESS-AND-PRIVACY.md) for exactly what Abralo can reach. To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## For developers
+
+Abralo is a local web app: a Node.js service with a SQLite database serves a React interface at `http://127.0.0.1:4317`. To build it from source you need Node.js 24 and pnpm 10.33.4:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm exec playwright install chromium
-pnpm build        # type check, web bundle and service
-pnpm test         # Vitest suite
-pnpm start        # serve the built app on http://127.0.0.1:4317
+pnpm build
+pnpm start
 ```
 
-For development, run `pnpm dev` (service from source, restarts on change) and `pnpm web` (Vite on port 5178, proxying `/api`). Use `WORKSPACE_DATA_DIR` to keep development data separate from a real workspace.
-
-Package for the current platform with `pnpm package release/abralo-<target>`, then check it with `node scripts/verify-package.mjs release/abralo-<target>`. End-to-end checks in `scripts/` cover onboarding recovery, the launcher lifecycle and installation. Scripts that make real provider calls (`image-smoke.ts`, `live-smoke.ts`) use the signed-in account's allowance; run them only deliberately.
-
-## Configuration
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `WORKSPACE_DATA_DIR` | see below | Where the workspace database, vault and files live |
-| `WORKSPACE_PORT` | `4317` | Local port |
-| `WORKSPACE_HOST` | `127.0.0.1` | Bind address. Anything else requires `WORKSPACE_PUBLIC_URL` |
-| `WORKSPACE_PUBLIC_URL` | unset | The `https://` address of an authenticated reverse proxy, for remote access |
-
-Default data directory: `%LOCALAPPDATA%\AgentWorkspace` on Windows, `~/Library/Application Support/AgentWorkspace` on macOS, `$XDG_DATA_HOME/AgentWorkspace` (or `~/.local/share/AgentWorkspace`) on Linux. Program files and data are kept separate; reinstalling keeps your workspace. Never put a live database in a synced folder such as OneDrive or Dropbox.
-
-## Security and privacy
-
-- **Local by default.** The service listens on loopback only and refuses requests whose `Host` is not the local machine (DNS-rebinding protection) or whose `Origin` is foreign. Every state-changing request needs a custom header, and the session cookie is `HttpOnly` and `SameSite=Strict`. Remote access requires HTTPS behind your own authenticated proxy.
-- **Your accounts stay yours.** Agents sign in through their own CLIs; credentials never pass through chat. Connection secrets go to an AES-256-GCM vault whose key is protected by DPAPI on Windows and kept in a user-only file on macOS and Linux.
-- **Approvals before action.** External changes wait for an explicit decision, and an approved action runs exactly the saved arguments once.
-- **No telemetry.** Abralo sends nothing to us. Model requests go to the agent provider you chose; connections talk only to the services you connect.
-- **Dependencies** are pinned and audited in CI (`pnpm audit`).
-
-Agents act with the permissions you give them. Start new employees in **Ask** mode, and read [access and privacy](docs/preview/ACCESS-AND-PRIVACY.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+[docs/preview/DEVELOPMENT.md](docs/preview/DEVELOPMENT.md) covers how Abralo is put together, development mode, tests, packaging, settings and the security model.
 
 ## Contributing
 
-Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first; for anything substantial, open an issue to discuss it.
+Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first, and for anything big, open an issue to talk it through.
 
 ## License
 
-[Apache-2.0](LICENSE). Bundled third-party packages keep their own licenses, and the native agent CLIs remain subject to their vendors' terms.
+[Apache-2.0](LICENSE). Bundled third-party packages keep their own licenses, and the agent tools (Claude Code, Codex and OpenCode) remain under their makers' terms.
