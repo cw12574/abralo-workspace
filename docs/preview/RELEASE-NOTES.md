@@ -52,7 +52,7 @@ The first full release of Abralo: an open-source workspace where you and a team 
 
 ## What's in 1.0
 
-- **Your AI team.** Employees with names, roles and their own conversations, organised by a Chief of Staff who hands out work.
+- **Your AI team.** Employees with names, roles and their own conversations, organized by a Chief of Staff who hands out work.
 - **Lasting goals.** Each goal has a lead, a success check and a next step. Work continues across sessions, and a goal only closes after an independent review against its success check.
 - **Morning briefing.** Talk or type with your Chief of Staff to review what moved and agree the day's goals.
 - **Clearer conversations.** Agent steps sit quietly under the text, with plain labels such as "Edited connections.ts" or "Ran the test suite".
@@ -76,7 +76,7 @@ The first full release of Abralo: an open-source workspace where you and a team 
 
 ## Known limitations
 
-- **Unsigned builds.** Windows asks you to confirm the installer script and macOS needs the download quarantine removed; see [Getting started](START-HERE.md). Code signing and notarisation are planned.
+- **Unsigned builds.** Windows asks you to confirm the installer script and macOS needs the download quarantine removed; see [Getting started](START-HERE.md). Code signing and notarization are planned.
 - **Secrets on macOS and Linux** are encrypted with a key stored in your user-only data folder. Windows protects that key with your Windows account (DPAPI). System keychain support on macOS and Linux is planned.
 - **Backups** are local; keep your own off-device copy (see [data durability](DATA-DURABILITY.md)).
 - **Upgrading from 0.2.0 or earlier:** install 1.0 over it; your workspace data is kept. Shortcuts are renamed from "Agent Workspace" to "Abralo".

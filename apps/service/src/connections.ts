@@ -1365,7 +1365,7 @@ export function registerConnectionRoutes(app: any, broker: ConnectionBroker) {
       revoked,
       message:
         revoked === 'revoked'
-          ? `Disconnected ${name} and cancelled Abralo's access with the provider.`
+          ? `Disconnected ${name} and canceled Abralo's access with the provider.`
           : saved.apiKey
             ? `Disconnected ${name}. Abralo no longer stores its API key; delete the key in your ${broker.label(c)} settings if you no longer need it.`
             : `Disconnected ${name}. Abralo deleted its sign-in; you can also remove Abralo in your ${broker.label(c)} account settings.`,
@@ -1391,7 +1391,7 @@ export function registerConnectionRoutes(app: any, broker: ConnectionBroker) {
         { id: c.id, state: 'failed' },
         c.owner_id,
       );
-      return signInPage(reply, 'Sign-in cancelled', 'Return to Abralo to try again.');
+      return signInPage(reply, 'Sign-in canceled', 'Return to Abralo to try again.');
     }
     if (typeof req.query.code !== 'string') throw new ApiError(400, 'Missing authorization code');
     const result: any = await broker.connect(c.id, c.owner_id, req.query.code);
