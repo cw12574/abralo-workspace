@@ -12,7 +12,8 @@ import { execFileAsync, ensureDirectory } from '../../../packages/host/src/index
 import type { createMaintenance } from './maintenance.js';
 import { ComputerUse } from './computer-use.js';
 import { APP_VERSION } from './version.js';
-import { teammates } from './projects.js';
+import { delegatesToAnyone, teammates } from './projects.js';
+import { recordHandoff } from './handoffs.js';
 export async function registerWorkspaceTools(
   app: any,
   s: Store,
@@ -475,7 +476,8 @@ export async function registerWorkspaceTools(
       );
     // Project teammates may always hand work to each other; anyone else needs the setting.
     const team = teammates(s, employee as any);
-    if (employee.canDelegate || team.length)
+    const anyone = delegatesToAnyone(s, employee as any);
+    if (anyone || team.length)
       server.registerTool(
         'workspace_delegate',
         {
@@ -505,7 +507,7 @@ export async function registerWorkspaceTools(
           const target = s.employee(employeeId);
           if (!target || !s.canUseEmployee(run.user_id, target.id))
             return result({ error: 'Employee unavailable' });
-          if (!employee.canDelegate && !team.some((t) => t.id === target.id))
+          if (!anyone && !team.some((t) => t.id === target.id))
             return result({ error: `You can hand work only to your project teammates: ${team.map((t) => `${t.name} (${t.id})`).join(', ')}.` });
           const destination = s.one(
             "SELECT c.id FROM conversations c JOIN members m ON m.conversation_id=c.id WHERE c.kind='dm' AND c.employee_id=? AND m.user_id=?",
@@ -519,6 +521,19 @@ export async function registerWorkspaceTools(
           const operation = hash(run.id + destination + employeeId + task);
           if (s.setting('delegated.' + operation)) return result({ status: 'Already delegated' });
           const m = s.db.transaction(() => {
+            // Recorded first, so the brief arrives already marked as a hand-off.
+            const briefId = uid();
+            recordHandoff(s, {
+              id: briefId,
+              userId: run.user_id,
+              parentRunId: run.id,
+              fromId: employee.id,
+              toId: target.id,
+              conversationId: destination,
+              task,
+              purpose,
+              createdAt: now(),
+            });
             const message = s.addMessage(
               destination,
               employee.id,
@@ -526,6 +541,10 @@ export async function registerWorkspaceTools(
               'agent',
               `@${target.name} — ${task}`,
               null,
+              [],
+              null,
+              false,
+              briefId,
             );
             s.run(
               'INSERT INTO outbox VALUES(?,?,?,?,?,?)',

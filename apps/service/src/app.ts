@@ -55,7 +55,8 @@ import { registerOperations } from './operations.js';
 import { quotaForecasts } from './usage.js';
 import { createMaintenance, type MaintenanceConfig } from './maintenance.js';
 import { registerEmployeeOrderRoutes } from './employee-order.js';
-import { ProjectCreate, createProject, listProjects, registerProjectRoutes } from './projects.js';
+import { ProjectCreate, createProject, delegatesToAnyone, listProjects, registerProjectRoutes } from './projects.js';
+import { registerOrganizationRoutes } from './organization.js';
 import { ComputerUse } from './computer-use.js';
 import type { GitHubRepos } from './github-repos.js';
 import { APP_VERSION } from './version.js';
@@ -564,6 +565,8 @@ if ($selected) { [Console]::WriteLine($selected) }
         value.attentionUnread = needs.get(value.dmId) || 0;
         value.attentionReadable = readable.has(value.dmId);
         value.markedUnread = !!value.dmId && isMarkedUnread(store, u.id, value.dmId);
+        // What the agent may do now, whether chosen or by default; canDelegate is only a saved choice.
+        value.delegatesToAnyone = delegatesToAnyone(store, value);
         return value;
       });
     const ownedEmployees = store
@@ -1696,6 +1699,7 @@ if ($selected) { [Console]::WriteLine($selected) }
   const dispatchTimer = setInterval(() => void supervisor.dispatch(), 5000);
   dispatchTimer.unref();
   registerEmployeeOrderRoutes(app, store);
+  registerOrganizationRoutes(app, store, user, (action) => broker.actions.isDismissed(action));
   registerProjectRoutes(app, store, {
     owner,
     access,

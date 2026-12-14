@@ -27,31 +27,79 @@ function unseen(store: Store, userId: string) {
   );
 }
 
-/** Conversations holding something only the human can resolve. Reading does not clear these. */
-function waiting(
+export type WaitingItem = {
+  kind: 'decision' | 'question' | 'connection' | 'action';
+  id: string;
+  conversationId: string;
+  /** The thread it belongs to, when the work started inside one. */
+  threadId: string | null;
+  employeeId: string | null;
+  data: any;
+  at: string | null;
+};
+
+/** Everything only the human can resolve, one row each. Reading does not clear these. */
+export function waitingItems(
   store: Store,
   userId: string,
   isDismissed: (action: any) => boolean,
-): string[] {
-  const ids: string[] = store
-    .all(
-      `SELECT r.conversation_id id FROM decisions d JOIN runs r ON r.id=d.run_id
-       WHERE d.user_id=? AND d.state='pending'
-       UNION ALL
-       SELECT json_extract(data,'$.conversationId') FROM connections
-       WHERE owner_id=? AND state IN ('awaiting_authorization','failed')
-         AND json_extract(data,'$.declined') IS NULL`,
-      userId,
-      userId,
-    )
-    .map((row) => row.id);
+): WaitingItem[] {
+  const items: WaitingItem[] = [];
+  for (const d of store.all(
+    `SELECT d.id,d.data,r.conversation_id,r.thread_id,r.employee_id,r.updated_at FROM decisions d JOIN runs r ON r.id=d.run_id
+     WHERE d.user_id=? AND d.state='pending' ORDER BY d.rowid`,
+    userId,
+  )) {
+    const data = JSON.parse(d.data || '{}');
+    items.push({
+      kind: data.kind === 'question' ? 'question' : 'decision',
+      id: d.id,
+      conversationId: d.conversation_id,
+      threadId: d.thread_id || null,
+      employeeId: d.employee_id,
+      data,
+      at: d.updated_at,
+    });
+  }
+  for (const c of store.all(
+    `SELECT c.id,c.service,c.label,c.data,conv.employee_id FROM connections c
+     LEFT JOIN conversations conv ON conv.id=json_extract(c.data,'$.conversationId')
+     WHERE c.owner_id=? AND c.state IN ('awaiting_authorization','failed')
+       AND json_extract(c.data,'$.declined') IS NULL`,
+    userId,
+  )) {
+    const data = JSON.parse(c.data || '{}');
+    items.push({
+      kind: 'connection',
+      id: c.id,
+      conversationId: data.conversationId,
+      threadId: data.threadId || null,
+      employeeId: c.employee_id || null,
+      data: { ...data, service: c.service, label: c.label },
+      at: data.updatedAt || data.createdAt || null,
+    });
+  }
   for (const action of store.all(
-    `SELECT * FROM connection_actions a WHERE owner_id=? AND state='awaiting_approval'
+    `SELECT a.*,(SELECT thread_id FROM runs WHERE id=a.run_id) thread_id FROM connection_actions a WHERE owner_id=? AND state='awaiting_approval'
      AND NOT EXISTS (SELECT 1 FROM runs r JOIN messages m ON m.id=r.response_id WHERE r.id=a.run_id AND m.superseded=1)`,
     userId,
   ))
-    if (!isDismissed(action)) ids.push(action.conversation_id);
-  return ids.filter(Boolean);
+    if (!isDismissed(action))
+      items.push({
+        kind: 'action',
+        id: action.id,
+        conversationId: action.conversation_id,
+        threadId: action.thread_id || null,
+        employeeId: action.employee_id,
+        data: action,
+        at: action.updated_at,
+      });
+  return items.filter((item) => item.conversationId);
+}
+
+/** Conversations holding something only the human can resolve. */
+function waiting(store: Store, userId: string, isDismissed: (action: any) => boolean): string[] {
+  return waitingItems(store, userId, isDismissed).map((item) => item.conversationId);
 }
 
 const markKey = (userId: string, conversationId: string) =>
