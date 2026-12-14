@@ -4,7 +4,7 @@ import './surface.css';
 
 /**
  * Shared page anatomy for workspace pages (Connections, Usage):
- * a centred column, small section labels, quiet rows, status in one word,
+ * a centered column, small section labels, quiet rows, status in one word,
  * and actions that appear only where they are needed.
  */
 export function Page({
@@ -254,7 +254,7 @@ const marks: Record<string, string> = {
   claude: 'claude',
 };
 
-/** Brand mark drawn in the current text colour, so it suits both themes. */
+/** Brand mark drawn in the current text color, so it suits both themes. */
 export function ServiceMark({ service, name, size = 20 }: { service: string; name: string; size?: number }) {
   const key = marks[service.toLowerCase()] || marks[service.toLowerCase().split('-')[0]];
   return key ? (

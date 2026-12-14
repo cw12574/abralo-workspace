@@ -81,7 +81,7 @@ export class OpenCodeAdapter implements Adapter {
         harness: 'opencode',
         installed: true,
         authenticated: p.connected?.length > 0,
-        version: '1.18.32 server',
+        version: '1.19.6 server',
         detail: p.connected?.length
           ? 'Connected providers: ' + p.connected.join(', ')
           : 'Choose a provider in OpenCode',

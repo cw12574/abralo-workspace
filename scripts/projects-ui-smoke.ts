@@ -91,7 +91,7 @@ try {
       expect(team).toHaveLength(2);
       expect(team.every((e) => e.cwd.toLowerCase() === folder.toLowerCase())).toBe(true);
       const helper = everyone.find((e) => e.name === 'Inbox Helper');
-      expect(store.one('SELECT data FROM drafts WHERE conversation_id=?', helper.dmId)?.data).toContain('summarise');
+      expect(store.one('SELECT data FROM drafts WHERE conversation_id=?', helper.dmId)?.data).toContain('summarize');
       await expect(page.locator('.project-chip')).toContainText('Strava coach');
       await shoot(page, 'app-1-lead-chat');
       checks.push(`${width}: setup is two steps when signed in; one screen gives a project team sharing the folder plus an everyday helper; starters unsent`);

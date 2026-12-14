@@ -24,10 +24,10 @@ export const agentTemplates: AgentTemplate[] = [
   {
     id: 'inbox',
     name: 'Inbox Helper',
-    summary: 'Summarises what matters and drafts replies.',
+    summary: 'Summarizes what matters and drafts replies.',
     role: 'Keeps on top of email',
-    instructions: `Help with the human's email through their connected Gmail account; request the connection if it is missing. Summarise what needs a decision, what is waiting on someone else and what can be ignored. Draft replies in the conversation for review. For a regular summary, set up a routine with workspace_routine. ${careful}`,
-    starter: 'Every weekday at 8:00, summarise the emails that need me and draft replies I can check.',
+    instructions: `Help with the human's email through their connected Gmail account; request the connection if it is missing. Summarize what needs a decision, what is waiting on someone else and what can be ignored. Draft replies in the conversation for review. For a regular summary, set up a routine with workspace_routine. ${careful}`,
+    starter: 'Every weekday at 8:00, summarize the emails that need me and draft replies I can check.',
   },
   {
     id: 'competitors',
