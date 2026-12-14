@@ -107,6 +107,17 @@ it('enforces delegation opt-in at tool calls, including live revocation, and off
         .content[0].text,
     );
     expect(delegated.conversationId).toBe(target.dmId);
+    // The brief is recorded as a hand-off of the original request, and arrives marked as one.
+    expect(s.one('SELECT root_id,from_id,to_id,task FROM handoffs WHERE id=?', delegated.messageId)).toEqual({
+      root_id: request.id,
+      from_id: agent.id,
+      to_id: target.id,
+      task: 'Review the public copy',
+    });
+    expect(s.message(s.one('SELECT * FROM messages WHERE id=?', delegated.messageId)).handoff).toBe(true);
+    const work = await app.inject({ method: 'GET', url: '/api/organization/work?message=' + delegated.messageId, headers });
+    expect(work.json()).toMatchObject({ rootId: request.id, title: 'Review the product' });
+    expect(work.json().steps.map((x: any) => x.kind)).toEqual(['ask', 'handoff']);
     await patch(false);
     expect(
       (await call('workspace_delegate', { employeeId: target.id, task: 'Second review' })).isError,

@@ -521,6 +521,19 @@ export async function registerWorkspaceTools(
           const operation = hash(run.id + destination + employeeId + task);
           if (s.setting('delegated.' + operation)) return result({ status: 'Already delegated' });
           const m = s.db.transaction(() => {
+            // Recorded first, so the brief arrives already marked as a hand-off.
+            const briefId = uid();
+            recordHandoff(s, {
+              id: briefId,
+              userId: run.user_id,
+              parentRunId: run.id,
+              fromId: employee.id,
+              toId: target.id,
+              conversationId: destination,
+              task,
+              purpose,
+              createdAt: now(),
+            });
             const message = s.addMessage(
               destination,
               employee.id,
@@ -528,6 +541,10 @@ export async function registerWorkspaceTools(
               'agent',
               `@${target.name} — ${task}`,
               null,
+              [],
+              null,
+              false,
+              briefId,
             );
             s.run(
               'INSERT INTO outbox VALUES(?,?,?,?,?,?)',
@@ -543,17 +560,6 @@ export async function registerWorkspaceTools(
             s.set('delegation.lineage.' + message.id, [...lineage, employeeId]);
             s.set('delegation.parent.' + message.id, { runId: run.id, employeeId: employee.id });
             s.set('delegation.purpose.' + message.id, purpose);
-            recordHandoff(s, {
-              id: message.id,
-              userId: run.user_id,
-              parentRunId: run.id,
-              fromId: employee.id,
-              toId: target.id,
-              conversationId: destination,
-              task,
-              purpose,
-              createdAt: message.createdAt || now(),
-            });
             return message;
           })();
           postingActivity(m, purpose === 'execute' ? 'Delegated' : 'Invited review');

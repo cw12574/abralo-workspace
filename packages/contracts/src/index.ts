@@ -121,6 +121,8 @@ export interface Message {
   versionCount?: number;
   /** The message went to an agent, so editing can resend it. */
   resendable?: boolean;
+  /** A brief one agent handed another, or the result it sent back. */
+  handoff?: boolean;
 }
 export interface Activity {
   id: string;

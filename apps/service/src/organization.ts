@@ -1,4 +1,4 @@
-import { Store, visibleMessageSql } from './store.js';
+import { ApiError, Store, visibleMessageSql } from './store.js';
 import { waitingItems, type WaitingItem } from './attention.js';
 import { rootOf } from './handoffs.js';
 
@@ -404,14 +404,15 @@ export type MapStep = {
  * people and agents in the last day, each tied to the original request it serves so one
  * piece of work can be followed end to end. Only conversations the viewer belongs to count.
  */
-export function organizationMap(store: Store, userId: string, overview: ReturnType<typeof organization>) {
-  const from = new Date(Date.now() - MAP_REACH).toISOString();
-  const roots = new Map<string, string>();
-  const root = (messageId: string) => {
-    if (!roots.has(messageId)) roots.set(messageId, rootOf(store, messageId));
-    return roots.get(messageId)!;
-  };
-  const agentIds = new Set(overview.employees.map((e) => e.id));
+/**
+ * Which steps to read: everything in a recent stretch of time, or every step of one piece
+ * of work however old. Both read the same records the same way.
+ */
+type StepScope = { since: string } | { rootId: string };
+
+function collectSteps(store: Store, userId: string, agentIds: Set<string>, scope: StepScope, root: (id: string) => string) {
+  const from = 'since' in scope ? scope.since : '';
+  const byRoot = 'rootId' in scope;
   const steps: MapStep[] = [];
 
   // People asking agents, and the answers going back to them.
@@ -421,11 +422,11 @@ export function organizationMap(store: Store, userId: string, overview: ReturnTy
      FROM runs r JOIN messages q ON q.id=r.message_id
      JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=?
      LEFT JOIN messages msg ON msg.id=r.response_id
-     WHERE r.updated_at>? AND q.kind='human'
+     WHERE ${byRoot ? 'r.message_id=?' : 'r.updated_at>?'} AND q.kind='human'
        AND NOT EXISTS (SELECT 1 FROM settings WHERE key='watch.message.' || r.message_id)
      ORDER BY r.updated_at DESC LIMIT ?`,
     userId,
-    from,
+    byRoot ? scope.rootId : from,
     MAP_STEPS,
   )) {
     if (!agentIds.has(r.employee_id)) continue;
@@ -446,10 +447,10 @@ export function organizationMap(store: Store, userId: string, overview: ReturnTy
 
   // Agents briefing agents, and their results coming back.
   for (const h of store.all(
-    `SELECT * FROM handoffs WHERE user_id=? AND (created_at>? OR returned_at>?) ORDER BY created_at DESC LIMIT ?`,
+    `SELECT * FROM handoffs WHERE user_id=? AND ${byRoot ? 'root_id=?' : '(created_at>? OR returned_at>?)'}
+     ORDER BY created_at DESC LIMIT ?`,
     userId,
-    from,
-    from,
+    ...(byRoot ? [scope.rootId] : [from, from]),
     MAP_STEPS,
   )) {
     if (!agentIds.has(h.from_id) || !agentIds.has(h.to_id)) continue;
@@ -476,11 +477,15 @@ export function organizationMap(store: Store, userId: string, overview: ReturnTy
        r.employee_id,r.message_id,r.conversation_id,r.thread_id
      FROM decisions d JOIN runs r ON r.id=d.run_id
      JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=?
-     WHERE d.user_id IS NOT NULL AND (d.created_at>? OR d.settled_at>?)
+     WHERE d.user_id IS NOT NULL AND ${
+       byRoot
+         ? `r.message_id IN (SELECT ? UNION SELECT id FROM handoffs WHERE root_id=? UNION
+              SELECT result_message_id FROM handoffs WHERE root_id=? AND result_message_id IS NOT NULL)`
+         : '(d.created_at>? OR d.settled_at>?)'
+     }
      ORDER BY d.created_at DESC LIMIT ?`,
     userId,
-    from,
-    from,
+    ...(byRoot ? [scope.rootId, scope.rootId, scope.rootId] : [from, from]),
     MAP_STEPS,
   )) {
     if (!agentIds.has(d.employee_id)) continue;
@@ -509,7 +514,68 @@ export function organizationMap(store: Store, userId: string, overview: ReturnTy
   }
   for (const s of steps) if (s.kind === 'ask' || s.kind === 'reply') s.rootId = root(s.rootId);
   steps.sort((a, b) => a.at.localeCompare(b.at));
-  const kept = steps.slice(-MAP_STEPS);
+  return steps.slice(-MAP_STEPS);
+}
+
+/** Everyone the viewer works alongside: themselves, and anyone sharing a conversation. */
+function peopleOf(store: Store, userId: string) {
+  return store
+    .all(
+      `SELECT DISTINCT h.id,h.name FROM humans h WHERE h.id=? OR h.id IN (
+         SELECT m2.user_id FROM members m2 WHERE m2.conversation_id IN (SELECT conversation_id FROM members WHERE user_id=?))`,
+      userId,
+      userId,
+    )
+    .map((h) => ({ id: h.id, name: h.name, you: h.id === userId }));
+}
+
+const rootCache = (store: Store) => {
+  const roots = new Map<string, string>();
+  return (messageId: string) => {
+    if (!roots.has(messageId)) roots.set(messageId, rootOf(store, messageId));
+    return roots.get(messageId)!;
+  };
+};
+
+/** Agents the viewer can see: their own and those shared with them. */
+function agentsOf(store: Store, userId: string) {
+  return new Set<string>(
+    store
+      .all('SELECT id FROM employees WHERE owner_id=? OR id IN (SELECT employee_id FROM employee_grants WHERE user_id=?)', userId, userId)
+      .map((r) => r.id),
+  );
+}
+
+/**
+ * Every step of one piece of work, however long ago it started, found from any message
+ * that belongs to it. Only someone in that message's conversation may ask.
+ */
+export function organizationWork(store: Store, userId: string, messageId: string) {
+  const message = store.one(
+    'SELECT m.id FROM messages m JOIN members mb ON mb.conversation_id=m.conversation_id AND mb.user_id=? WHERE m.id=?',
+    userId,
+    messageId,
+  );
+  if (!message) return null;
+  const root = rootCache(store);
+  const rootId = root(message.id);
+  const people = peopleOf(store, userId);
+  const known = new Set([...people.map((p) => p.id), ...agentsOf(store, userId)]);
+  const steps = collectSteps(store, userId, known, { rootId }, root).filter((s) => known.has(s.from) && known.has(s.to));
+  const first = store.one('SELECT text FROM messages WHERE id=?', rootId);
+  return { rootId, title: plainLine(first?.text, 90) || 'A piece of work', steps };
+}
+
+/**
+ * The organization as a map: the people in it, and every step of work that passed between
+ * people and agents in the last day, each tied to the original request it serves so one
+ * piece of work can be followed end to end. Only conversations the viewer belongs to count.
+ */
+export function organizationMap(store: Store, userId: string, overview: ReturnType<typeof organization>) {
+  const root = rootCache(store);
+  const agentIds = new Set(overview.employees.map((e) => e.id));
+  const since = new Date(Date.now() - MAP_REACH).toISOString();
+  const kept = collectSteps(store, userId, agentIds, { since }, root);
 
   // Each piece of work is named by the request that started it.
   const titles: Record<string, string> = {};
@@ -534,15 +600,7 @@ export function organizationMap(store: Store, userId: string, overview: ReturnTy
     .filter((w) => w.employeeId)
     .map((w) => ({ employeeId: w.employeeId!, userId, since: w.at, title: w.title }));
 
-  // Everyone the viewer works alongside: themselves, and anyone sharing a conversation.
-  const people = store
-    .all(
-      `SELECT DISTINCT h.id,h.name FROM humans h WHERE h.id=? OR h.id IN (
-         SELECT m2.user_id FROM members m2 WHERE m2.conversation_id IN (SELECT conversation_id FROM members WHERE user_id=?))`,
-      userId,
-      userId,
-    )
-    .map((h) => ({ id: h.id, name: h.name, you: h.id === userId }));
+  const people = peopleOf(store, userId);
   const known = new Set([...people.map((p) => p.id), ...agentIds]);
 
   return {
@@ -568,6 +626,11 @@ export function registerOrganizationRoutes(
     const overview = organization(store, user(req).id, isDismissed, since);
     // The map rides along when asked for, so the page draws from one consistent read.
     return req.query?.map ? { ...overview, map: organizationMap(store, user(req).id, overview) } : overview;
+  });
+  app.get('/api/organization/work', async (req: any) => {
+    const work = typeof req.query?.message === 'string' ? organizationWork(store, user(req).id, req.query.message) : null;
+    if (!work) throw new ApiError(404, 'That work is not available to you.');
+    return work;
   });
   app.post('/api/organization/visited', async (req: any) => markVisited(store, user(req).id));
 }

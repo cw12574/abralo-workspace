@@ -305,6 +305,9 @@ export class Supervisor {
     if (!text?.trim()) return;
     s.db.transaction(() => {
       const child = s.employee(childEmployeeId);
+      // Recorded first, so the message arrives already marked as a returned result.
+      const resultId = uid();
+      recordReturn(s, requestId, resultId, now());
       const message = s.addMessage(
         origin.conversation_id,
         childEmployeeId,
@@ -312,9 +315,12 @@ export class Supervisor {
         'agent',
         text,
         origin.thread_id || parentRun.message_id,
+        [],
+        null,
+        false,
+        resultId,
       );
       s.set(callbackKey, message.id);
-      recordReturn(s, requestId, message.id, message.createdAt || now());
       s.set(
         'delegation.purpose.' + message.id,
         s.setting('delegation.purpose.' + parentRun.message_id, 'execute'),

@@ -212,8 +212,47 @@ try {
       await expect(page.locator('.org-replay-summary')).toContainText('1 still waits for a person.');
       await shoot(page, 'map-summary');
 
-      // A hand-off in the panel follows its piece of work on the map.
+      // A hand-off in the panel follows its piece of work on the map; Escape steps back out.
+      await page.getByRole('button', { name: 'Dismiss' }).click();
       await page.locator('section', { has: page.getByRole('heading', { name: 'Handoffs' }) }).locator('li').first().click();
+      await expect(page.locator('.org-detail')).toContainText('Following one piece of work');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.org-detail')).toHaveCount(0);
+
+      // The keyboard reaches everyone on the map: Enter chooses, Escape lets go.
+      await page.getByRole('button', { name: /^Marketing \(Launches and growth\) is free/ }).focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.org-detail')).toContainText('Works most with today');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.org-detail')).toHaveCount(0);
+
+      // From a conversation: a hand-off message opens the map already following its work.
+      await page.getByRole('button', { name: /^Website Designer \(Designs pages\) is free/ }).click();
+      await page.getByRole('button', { name: 'Open conversation' }).click();
+      await expect(page.locator('.conversation-header h1')).toHaveText('Website Designer');
+      const onMap = page.locator('.message-on-map').first();
+      await expect(onMap).toBeVisible();
+      await page.screenshot({ path: `${out}/conversation-show-on-map-${width}-light.png` });
+      await onMap.click();
+      await expect(page.locator('.org-detail')).toContainText('Following one piece of work');
+      await expect(page.locator('.org-detail-title')).toHaveText('Build the pricing page from the design');
+
+      // Old work is followed in full: three days ago is off today's map but still has its story.
+      const oldAsk = store.addMessage(E.inbox.dmId, owner.id, 'Sam', 'human', 'Archive last quarter’s receipts');
+      store.run('UPDATE messages SET created_at=? WHERE id=?', ago(3 * 1440 + 30), oldAsk.id);
+      const oldRun = runRow(E.inbox, oldAsk.id, 'Archived.', 'completed', 3 * 1440 + 30, 3 * 1440);
+      hand(E.inbox, oldRun, E.cos, 'List the receipts over £500', 3 * 1440 + 20, 3 * 1440 + 10, 'Four receipts.');
+      const res = await page.evaluate(async (id) => (await fetch('/api/organization/work?message=' + id, { headers: { 'x-workspace-request': '1' } })).json(), oldAsk.id);
+      if (res.steps.length !== 4) throw new Error('Old work should have four steps, got ' + res.steps.length);
+
+      // On a project page: the team's part of the map, and a way into the whole one.
+      await page.getByRole('button', { name: 'Website', exact: true }).first().click();
+      const projectMap = page.locator('.project-map');
+      await expect(projectMap).toContainText('Working together today');
+      await expect(projectMap.locator('.map-agent')).toHaveCount(4);
+      await projectMap.scrollIntoViewIfNeeded();
+      await shoot(page, 'project-map');
+      await projectMap.locator('.org-captions button').first().click();
       await expect(page.locator('.org-detail')).toContainText('Following one piece of work');
     } else {
       // What needs you comes first on a phone.

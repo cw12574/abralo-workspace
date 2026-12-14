@@ -768,3 +768,51 @@
     animation: none;
   }
 }
+
+/* Switching between Everyone and Teams fades the new picture in rather than jumping. */
+.map-layer {
+  animation: map-in 240ms ease-out;
+}
+@keyframes map-in {
+  from {
+    opacity: 0;
+  }
+}
+/* Everyone on the map can be reached with the keyboard; the ring shows where you are. */
+.org-map-svg [role='button'] {
+  outline: none;
+}
+.map-agent:focus-visible .map-agent-hit {
+  fill: var(--side);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.map-person:focus-visible circle {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+.map-card.is-folded:focus-visible > rect {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.org-map-skip {
+  margin-left: 6px;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.org-map-skip:hover {
+  color: var(--ink);
+}
+/* On a project page: the team's part of the map, under the team list. */
+.project-map .org-map {
+  margin-top: var(--space-2);
+}
+.project-map .org-captions {
+  margin-top: var(--space-2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-layer {
+    animation: none;
+  }
+}

@@ -176,3 +176,39 @@ it('fills hand-off records in from hand-offs made before they existed', async ()
     }),
   ]);
 });
+
+it('follows one piece of work however old, only for people in its conversation', async () => {
+  const f = await fixture();
+  const marketing = f.hire('Marketing');
+  const engineer = f.hire('Engineer');
+  // Three days ago: too old for the map's trails, still worth following.
+  const ask = f.s.addMessage(marketing.dmId, f.user.id, 'Sam', 'human', 'Plan the launch');
+  const parent = f.run(marketing, ask, 'Planned.', 'completed', 3 * 24 * 60, f.user.id, 3 * 24 * 60 + 30);
+  const brief = f.s.addMessage(engineer.dmId, marketing.id, 'Marketing', 'agent', '@Engineer — Build the page');
+  recordHandoff(f.s, {
+    id: brief.id, userId: f.user.id, parentRunId: parent.id, fromId: marketing.id, toId: engineer.id,
+    conversationId: engineer.dmId, task: brief.text, purpose: 'execute', createdAt: at(3 * 24 * 60 + 20),
+  });
+  const { id: work } = f.run(engineer, brief, 'Built.', 'completed', 3 * 24 * 60 + 5, f.user.id, 3 * 24 * 60 + 19);
+  const result = f.s.addMessage(marketing.dmId, engineer.id, 'Engineer', 'agent', 'Built it.');
+  recordReturn(f.s, brief.id, result.id, at(3 * 24 * 60 + 5));
+  const decision = uid();
+  f.s.run("INSERT INTO decisions(id,run_id,user_id,state,data,created_at,settled_at) VALUES(?,?,?,'resolved','{}',?,?)",
+    decision, work, f.user.id, at(3 * 24 * 60 + 10), at(3 * 24 * 60 + 8));
+
+  const headers = { cookie: 'workspace=' + f.s.newSession(f.user.id), 'x-workspace-request': '1' };
+  // From the returned result, the brief or the request: the same piece of work.
+  for (const id of [result.id, brief.id, ask.id]) {
+    const res = await f.app.inject({ method: 'GET', url: '/api/organization/work?message=' + id, headers });
+    expect(res.json().rootId).toBe(ask.id);
+    expect(res.json().title).toBe('Plan the launch');
+    expect(res.json().steps.map((s: any) => s.kind)).toEqual(['ask', 'handoff', 'wait', 'decide', 'return', 'reply']);
+  }
+
+  const other = f.s.createOwner('Maya');
+  const theirs = f.s.createEmployee(other.id, { name: 'Theirs', harness: 'codex', model: '', role: '', cwd: '', instructions: '' });
+  const secret = f.s.addMessage(theirs.dmId, other.id, 'Maya', 'human', 'Secret');
+  const denied = await f.app.inject({ method: 'GET', url: '/api/organization/work?message=' + secret.id, headers });
+  expect(denied.statusCode).toBe(404);
+  expect(denied.body).not.toContain('Secret');
+});

@@ -154,12 +154,15 @@ function openVisit(userId: string): Visit | null {
   }
 }
 
+export type MapIntent = { follow?: string; select?: string; nonce: number };
+
 export function OrganizationView({
   userId,
   projects,
   order,
   onOpen,
   fail,
+  intent = null,
 }: {
   userId: string;
   projects: Project[];
@@ -167,6 +170,8 @@ export function OrganizationView({
   order: string[];
   onOpen: (conversationId: string, threadId?: string | null) => void;
   fail: (message: string) => void;
+  /** Arrive following the work a message belongs to, or with someone chosen. */
+  intent?: MapIntent | null;
 }) {
   const [data, setData] = useState<Overview | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -177,6 +182,42 @@ export function OrganizationView({
   const [follow, setFollow] = useState<string | null>(null);
   const [replayFrom, setReplayFrom] = useState<string | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
+  const followRef = useRef<string | null>(null);
+  const replayRef = useRef<(() => void) | null>(null);
+  // Escape steps back: out of a replay, then out of following, then out of a choice.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('dialog[open]')) return;
+      if (replayRef.current) replayRef.current();
+      else if (followRef.current) setFollow(null);
+      else setSelected(null);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  // The whole of the piece of work being followed, however old, read when it is chosen.
+  const [work, setWork] = useState<{ rootId: string; title: string; steps: Step[] } | null>(null);
+  const followWork = (messageId: string) => {
+    setSelected(null);
+    setFollow(messageId);
+    api('/organization/work?message=' + encodeURIComponent(messageId))
+      .then((w: { rootId: string; title: string; steps: Step[] }) => {
+        setWork(w);
+        setFollow(w.rootId);
+      })
+      .catch(() => {});
+  };
+  useEffect(() => {
+    if (!follow) setWork(null);
+  }, [follow]);
+  useEffect(() => {
+    if (intent?.follow) followWork(intent.follow);
+    else if (intent?.select) {
+      setFollow(null);
+      setSelected(intent.select);
+    }
+  }, [intent?.nonce]);
   const narrow = useNarrow(760);
 
   useEffect(() => {
@@ -294,6 +335,8 @@ export function OrganizationView({
     );
     setReplayFrom(null);
   };
+  followRef.current = follow;
+  replayRef.current = replayFrom ? endReplay : null;
 
   const sections = (
     <>
@@ -388,8 +431,8 @@ export function OrganizationView({
               <li key={h.id}>
                 <button
                   className="org-row"
-                  title={narrow ? undefined : 'Follow this piece of work on the map'}
-                  onClick={() => (narrow ? onOpen(h.conversationId) : setFollow(h.rootId))}
+                  title="Follow this piece of work on the map"
+                  onClick={() => followWork(h.rootId)}
                 >
                   <span className="org-chain" aria-label={h.chain.join(' to ')}>
                     {h.chain.map((name, i) => (
@@ -486,7 +529,7 @@ export function OrganizationView({
   const panel = (() => {
     if (!map) return null;
     if (follow) {
-      const story = steps.filter((s) => s.rootId === follow);
+      const story = work?.rootId === follow && work.steps.length ? work.steps : steps.filter((s) => s.rootId === follow);
       const involved = new Set(story.flatMap((s) => [s.from, s.to]));
       const open = Object.values(map.working).includes(follow) || story.some(stillWaiting);
       return (
@@ -495,7 +538,7 @@ export function OrganizationView({
             ← Whole organization
           </button>
           <p className="org-detail-kicker">Following one piece of work</p>
-          <h2 className="org-detail-title">{map.titles[follow] || 'A piece of work'}</h2>
+          <h2 className="org-detail-title">{map.titles[follow] || (work?.rootId === follow && work.title) || 'A piece of work'}</h2>
           <p className="caption">
             {involved.size} involved
             {story.length ? ` · started ${at(story[0].at, now)}` : ''}
@@ -626,7 +669,7 @@ export function OrganizationView({
               <ul className="org-mini">
                 {roots.map((r) => (
                   <li key={r}>
-                    <button onClick={() => setFollow(r)}>
+                    <button onClick={() => followWork(r)}>
                       <StepMark kind="ask" />
                       <span>{map.titles[r] || 'A piece of work'}</span>
                     </button>
@@ -681,10 +724,8 @@ export function OrganizationView({
                 setSelected(id);
               }}
               follow={follow}
-              onFollow={(r) => {
-                setSelected(null);
-                setFollow(r);
-              }}
+              story={work?.rootId === follow ? work.steps : null}
+              onFollow={(r) => (r ? followWork(r) : setFollow(null))}
               replayFrom={replayFrom}
               onReplayEnd={endReplay}
             />
@@ -696,7 +737,7 @@ export function OrganizationView({
                 stillWaiting={stillWaiting}
                 onFollow={(r) => {
                   setSelected(null);
-                  setFollow(r);
+                  followWork(r);
                 }}
               />
             )}
@@ -723,4 +764,89 @@ function useNarrow(px: number) {
     return () => m.removeEventListener('change', change);
   }, [query]);
   return narrow;
+}
+
+/** Asks the app to open the organization map following some work, or with someone chosen. */
+export const SHOW_ON_MAP = 'abralo-show-on-map';
+export function showOnMap(detail: { follow?: string; select?: string }) {
+  window.dispatchEvent(new CustomEvent(SHOW_ON_MAP, { detail }));
+}
+
+/**
+ * One project's team on the map, for the project page: its agents, the people they work
+ * with, and today's work between them. Choosing anything opens the organization map there.
+ */
+export function ProjectMap({ project }: { project: Project }) {
+  const [data, setData] = useState<Overview | null>(null);
+  const narrow = useNarrow(560);
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () =>
+      api('/organization?map=1')
+        .then((next: Overview) => alive && setData(next))
+        .catch(() => {});
+    void load();
+    const changed = (event: Event) => {
+      if (!relevant.has((event as CustomEvent).detail?.type) || timer) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void load();
+      }, RELOAD_EVERY_MS);
+    };
+    window.addEventListener('workspace-event', changed);
+    const tick = setInterval(load, 60000);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      clearInterval(tick);
+      window.removeEventListener('workspace-event', changed);
+    };
+  }, [project.id]);
+
+  const team = data?.employees.filter((e) => e.projectId === project.id) || [];
+  if (!data?.map || !team.length) return null;
+  const ids = new Set([...team.map((e) => e.id), ...data.map.people.map((p) => p.id)]);
+  const onTeam = new Set(team.map((e) => e.id));
+  // The team's own work: steps with a team member at one end and someone on this map at the other.
+  const steps = data.map.steps.filter(
+    (s) => (onTeam.has(s.from) || onTeam.has(s.to)) && ids.has(s.from) && ids.has(s.to),
+  );
+  const map = { ...data.map, steps, waits: data.map.waits.filter((w) => onTeam.has(w.employeeId)) };
+  const names = new Map<string, string>(team.map((e) => [e.id, e.name]));
+  data.map.people.forEach((p) => names.set(p.id, p.you ? 'You' : p.name));
+  const name = (id: string) => names.get(id) || 'Someone';
+  const waiting = new Set(map.waits.map((w) => w.employeeId + '|' + w.userId));
+  const now = Date.parse(data.now);
+  return (
+    <section className="project-section project-map" aria-labelledby={'project-map-' + project.id}>
+      <div className="project-section-head">
+        <h2 id={'project-map-' + project.id}>Working together today</h2>
+        <button className="quiet-button" onClick={() => showOnMap({})}>
+          Open the organization map
+        </button>
+      </div>
+      <OrgMap
+        agents={team}
+        projects={[project]}
+        map={map}
+        now={now}
+        narrow={narrow}
+        compact
+        selected={null}
+        onSelect={(id) => id && showOnMap({ select: id })}
+        follow={null}
+        onFollow={(r) => r && showOnMap({ follow: r })}
+        replayFrom={null}
+        onReplayEnd={() => {}}
+      />
+      <Captions
+        steps={steps.slice(-3).reverse()}
+        name={name}
+        now={now}
+        stillWaiting={(s) => s.kind === 'wait' && waiting.has(s.from + '|' + s.to)}
+        onFollow={(r) => showOnMap({ follow: r })}
+      />
+    </section>
+  );
 }

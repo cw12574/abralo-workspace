@@ -217,14 +217,11 @@ try {
     if (phone) await shoot(page, 'sidebar');
     await page.getByRole('button', { name: 'Organization' }).click();
     await handoffs.filter({ hasText: 'Design the pricing page hero' }).click();
-    // On a laptop a hand-off follows its piece of work on the map; on a phone it opens.
-    if (phone) await expect(page.locator('.conversation-header h1')).toHaveText('Website Designer');
-    else {
-      await expect(page.locator('.org-detail')).toContainText('Following one piece of work');
-      await page.getByRole('button', { name: '← Whole organization' }).click();
-      await page.locator('.org-person').filter({ hasText: 'Website Designer' }).click();
-      await expect(page.locator('.conversation-header h1')).toHaveText('Website Designer');
-    }
+    // A hand-off follows its piece of work, step by step; each step opens where it happened.
+    await expect(page.locator('.org-detail')).toContainText('Following one piece of work');
+    await page.getByRole('button', { name: '← Whole organization' }).click();
+    await page.locator('.org-person').filter({ hasText: 'Website Designer' }).click();
+    await expect(page.locator('.conversation-header h1')).toHaveText('Website Designer');
     if (phone) await page.getByRole('button', { name: 'Open navigation' }).click();
     await page.getByRole('button', { name: 'Organization' }).click();
     // Having visited, the list stays put while open and the next visit starts later.

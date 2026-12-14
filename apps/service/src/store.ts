@@ -432,6 +432,11 @@ export class Store {
       editedAt: row.edited_at || undefined,
       deletedAt: row.deleted_at || undefined,
       runId: row.run_id,
+      // A brief one agent sent another, or the result that came back: it can be shown on the map.
+      ...(row.kind === 'agent' &&
+      this.one('SELECT 1 FROM handoffs WHERE id=? OR result_message_id=?', row.id, row.id)
+        ? { handoff: true }
+        : {}),
       ...(row.version
         ? {
             version: row.version,

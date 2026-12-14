@@ -96,7 +96,7 @@ export function layout(teams: Team[], people: MapData['people'], folded: boolean
     const H = 112 + Math.ceil(teams.length / 2) * 90 + 8;
     return { H, at, side, cards, center: [W / 2, 52] as Pt, ring: 0, stacked: true };
   }
-  const cardW = Math.max(180, Math.min(250, W * 0.27));
+  const cardW = Math.max(204, Math.min(250, W * 0.27));
   const height = (t: Team) => (folded ? 78 : HEAD + Math.max(1, t.members.length) * ROW + 8);
   const sides: [Team[], Team[]] = [[], []];
   const used = [0, 0];
@@ -106,7 +106,7 @@ export function layout(teams: Team[], people: MapData['people'], folded: boolean
     used[s] += height(t) + 16;
   }
   const top = 16;
-  const inner = Math.max(used[0], used[1], 240);
+  const inner = Math.max(used[0], used[1], sides[1].length ? 240 : 170);
   const H = top + inner + 16;
   sides.forEach((list, s) => {
     const x = s === 0 ? 16 : W - 16 - cardW;
@@ -123,7 +123,8 @@ export function layout(teams: Team[], people: MapData['people'], folded: boolean
       y += h + 16;
     }
   });
-  const cx = W / 2;
+  // One team (a project page): the people sit in the middle of the space beside it.
+  const cx = sides[1].length ? W / 2 : (16 + cardW + W) / 2;
   const cy = top + inner / 2;
   const ring = people.length > 1 ? 52 + people.length * 8 : 0;
   people.forEach((p, i) => {
@@ -195,6 +196,8 @@ export function OrgMap({
   onFollow,
   replayFrom,
   onReplayEnd,
+  story: fullStory = null,
+  compact = false,
 }: {
   agents: MapAgent[];
   projects: Project[];
@@ -208,13 +211,17 @@ export function OrgMap({
   /** When set, the map replays the work since this time, then calls onReplayEnd. */
   replayFrom: string | null;
   onReplayEnd: () => void;
+  /** Every step of the piece of work being followed, however old; otherwise today's steps are used. */
+  story?: Step[] | null;
+  /** A smaller map without the zoom choice, as on a project page. */
+  compact?: boolean;
 }) {
+  const reduce = useReducedMotion();
   const [zoomChoice, setZoom] = useState<'everyone' | 'teams' | null>(null);
   const zoom = narrow ? 'teams' : zoomChoice || (agents.length > FOLD_ABOVE ? 'teams' : 'everyone');
   const folded = zoom === 'teams';
   const [hover, setHover] = useState<string | null>(null);
   const [flights, setFlights] = useState<Flight[]>([]);
-  const [, frame] = useState(0);
   const [replayAt, setReplayAt] = useState<number | null>(null);
   const seen = useRef<Set<string> | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -288,7 +295,7 @@ export function OrgMap({
     const fresh = map.steps.filter((s) => !seen.current!.has(keyOf(s)));
     fresh.forEach((s) => seen.current!.add(keyOf(s)));
     const recent = fresh.filter((s) => Date.now() - Date.parse(s.at) < 5 * 60000);
-    if (recent.length && replayAt === null)
+    if (recent.length && replayAt === null && !reduce)
       setFlights((f) => [...f, ...recent.map((step, i) => ({ key: keyOf(step), step, start: performance.now() + i * 250 }))]);
   }, [map.steps]);
 
@@ -299,53 +306,50 @@ export function OrgMap({
   );
   useEffect(() => {
     if (!replayFrom) return;
+    // With motion reduced, catching up goes straight to its summary.
+    if (reduce) {
+      onReplayEnd();
+      return;
+    }
     const t0 = Date.parse(replayFrom);
     const span = Math.max(1, now - t0);
     const begin = performance.now();
     const launched = new Set<number>();
     let raf = 0;
+    let landed: ReturnType<typeof setTimeout> | undefined;
+    let shownAt = -1;
     const tick = () => {
       const f = Math.min(1, (performance.now() - begin) / REPLAY_MS);
-      const virtual = t0 + span * f;
-      setReplayAt(virtual);
-      const batch: Flight[] = [];
-      replaySteps.forEach((s, i) => {
-        if (!launched.has(i) && Date.parse(s.at) <= virtual) {
-          launched.add(i);
-          batch.push({ key: keyOf(s) + '|r', step: s, start: performance.now() });
-        }
-      });
-      if (batch.length) setFlights((x) => [...x, ...batch]);
-      if (f < 1) raf = requestAnimationFrame(tick);
-      else {
-        setReplayAt(null);
-        onReplayEnd();
+      // The clock and the trails move in small steps; the squares move every frame on their own.
+      const step = Math.floor(f * 80);
+      if (step !== shownAt) {
+        shownAt = step;
+        const virtual = t0 + span * f;
+        setReplayAt(virtual);
+        const batch: Flight[] = [];
+        replaySteps.forEach((s, i) => {
+          if (!launched.has(i) && Date.parse(s.at) <= virtual) {
+            launched.add(i);
+            batch.push({ key: keyOf(s) + '|r', step: s, start: performance.now() });
+          }
+        });
+        if (batch.length) setFlights((x) => [...x, ...batch]);
       }
+      if (f < 1) raf = requestAnimationFrame(tick);
+      // The summary waits for the last square to land.
+      else landed = setTimeout(onReplayEnd, FLIGHT_MS);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(landed);
+      setReplayAt(null);
+    };
   }, [replayFrom]);
-
-  // Keep moving while anything is in flight.
-  useEffect(() => {
-    if (!flights.length) return;
-    let raf = 0;
-    const tick = () => {
-      const t = performance.now();
-      setFlights((f) => {
-        const left = f.filter((x) => t - x.start < FLIGHT_MS);
-        return left.length === f.length ? f : left;
-      });
-      frame((n) => n + 1);
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [flights.length > 0]);
 
   const upTo = replayAt !== null ? new Date(replayAt).toISOString() : null;
   const shown = upTo ? map.steps.filter((s) => s.at <= upTo) : map.steps;
-  const story = follow ? shown.filter((s) => s.rootId === follow) : null;
+  const story = follow ? (fullStory && fullStory.length ? fullStory : shown.filter((s) => s.rootId === follow)) : null;
   const inStory = story ? new Set(story.flatMap((s) => [s.from, s.to])) : null;
   const focus = hover || selected;
   const near = new Set<string>();
@@ -354,6 +358,24 @@ export function OrgMap({
       if (s.from === focus || s.to === focus) near.add(s.from).add(s.to);
     });
   const dim = (id: string) => (inStory ? !inStory.has(id) : focus ? id !== focus && !near.has(id) : false);
+  /** Anyone on the map can be pointed at, tabbed to and chosen, and says who they are. */
+  const choosable = (id: string, label: string) => ({
+    role: 'button',
+    tabIndex: 0,
+    'aria-label': label,
+    'aria-pressed': selected === id,
+    onMouseEnter: () => setHover(id),
+    onMouseLeave: () => setHover(null),
+    onFocus: () => setHover(id),
+    onBlur: () => setHover(null),
+    onClick: () => onSelect(selected === id ? null : id),
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onSelect(selected === id ? null : id);
+      }
+    },
+  });
 
   // Worn paths: the more two have worked together today, the darker the line between them.
   const pairs = new Map<string, { a: string; b: string; n: number }>();
@@ -398,6 +420,9 @@ export function OrgMap({
             <>
               <span className="org-map-replay-dot" aria-hidden="true" />
               Replaying · {clock(new Date(replayAt).toISOString())}
+              <button className="quiet-button org-map-skip" onClick={onReplayEnd}>
+                Skip to the summary
+              </button>
             </>
           ) : (
             <>
@@ -407,7 +432,7 @@ export function OrgMap({
             </>
           )}
         </span>
-        {!narrow && (
+        {!narrow && !compact && (
           <div className="segmented org-map-zoom" role="group" aria-label="Show">
             <button
               className={zoom === 'everyone' ? 'active' : ''}
@@ -434,12 +459,13 @@ export function OrgMap({
       <svg
         className="org-map-svg"
         viewBox={`0 0 ${W} ${L.H}`}
-        role="img"
+        role="group"
         aria-label={aria}
         onClick={(e) => {
           if (e.target === e.currentTarget) onSelect(null);
         }}
       >
+        <g key={folded ? 'teams' : 'everyone'} className="map-layer">
         {/* The people sit together in the middle. */}
         {!L.stacked && <circle className="map-people-ring" cx={L.center[0]} cy={L.center[1]} r={L.ring + 34} />}
         <text className="map-people-label" x={L.center[0]} y={L.stacked ? 14 : L.center[1] - L.ring - 42}>
@@ -456,7 +482,20 @@ export function OrgMap({
             <g
               key={c.team.id}
               className={`map-card${faded ? ' is-dim' : ''}${folded ? ' is-folded' : ''}`}
-              onClick={folded ? () => setZoom('everyone') : undefined}
+              {...(folded && !compact
+                ? {
+                    role: 'button',
+                    tabIndex: 0,
+                    'aria-label': `${c.team.name}: ${at} of ${c.team.members.length} working. Open the team to see each agent.`,
+                    onClick: () => setZoom('everyone'),
+                    onKeyDown: (e: React.KeyboardEvent) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setZoom('everyone');
+                      }
+                    },
+                  }
+                : {})}
             >
               {folded && <title>{`${c.team.name}: open the team to see each agent`}</title>}
               <rect x={c.x} y={c.y} width={c.w} height={c.h} rx={10} />
@@ -546,26 +585,6 @@ export function OrgMap({
           );
         })}
 
-        {/* Work in flight. */}
-        {flights.map((f) => {
-          if (follow && f.step.rootId !== follow) return null;
-          const k = curve(f.step.from, f.step.to);
-          if (!k) return null;
-          const t = Math.max(0, Math.min(1, (performance.now() - f.start) / FLIGHT_MS));
-          const e = t * t * (3 - 2 * t);
-          const [x, y] = cubic(k, e);
-          return (
-            <g
-              key={f.key + f.start}
-              className={`map-token${solid(f.step.kind) ? ' is-solid' : ''}`}
-              onClick={() => onFollow(f.step.rootId)}
-            >
-              <title>{sentence(f.step, name)} · click to follow this piece of work</title>
-              <rect x={x - 5} y={y - 5} width={10} height={10} rx={1.5} />
-            </g>
-          );
-        })}
-
         {/* Everyone. */}
         {map.people.map((p) => {
           const [x, y] = L.at[p.id];
@@ -574,9 +593,7 @@ export function OrgMap({
             <g
               key={p.id}
               className={`map-person${dim(p.id) ? ' is-dim' : ''}${selected === p.id ? ' is-selected' : ''}`}
-              onMouseEnter={() => setHover(p.id)}
-              onMouseLeave={() => setHover(null)}
-              onClick={() => onSelect(selected === p.id ? null : p.id)}
+              {...choosable(p.id, `${p.name}${p.you ? ' (you)' : ''}${asking ? ` · ${asking} waiting for ${p.you ? 'you' : 'them'}` : ''}`)}
             >
               <title>{`${p.name}${p.you ? ' (you)' : ''}${asking ? ` · ${asking} waiting for ${p.you ? 'you' : 'them'}` : ''}`}</title>
               <circle cx={x} cy={y} r={17} />
@@ -616,9 +633,7 @@ export function OrgMap({
               <g
                 key={a.id}
                 className={`map-agent is-${a.state}${dim(a.id) ? ' is-dim' : ''}${selected === a.id ? ' is-selected' : ''}`}
-                onMouseEnter={() => setHover(a.id)}
-                onMouseLeave={() => setHover(null)}
-                onClick={() => onSelect(selected === a.id ? null : a.id)}
+                {...choosable(a.id, `${a.name}${a.role ? ` (${a.role})` : ''} is ${doing}`)}
               >
                 <title>{`${a.name}${a.role ? ` (${a.role})` : ''} is ${doing}`}</title>
                 <rect className="map-agent-hit" x={card.x + 4} y={y - ROW / 2} width={card.w - 8} height={ROW} rx={6} />
@@ -649,6 +664,21 @@ export function OrgMap({
           );
         })}
 
+        </g>
+        <Flights
+          flights={flights}
+          curve={curve}
+          follow={follow}
+          name={name}
+          onFollow={onFollow}
+          onLanded={() =>
+            setFlights((f) => {
+              const t = performance.now();
+              const left = f.filter((x) => t - x.start < FLIGHT_MS);
+              return left.length === f.length ? f : left;
+            })
+          }
+        />
         {!shown.length && !waits.length && !follow && (
           <text className="map-empty" x={L.center[0]} y={L.stacked ? L.H - 4 : L.center[1] + L.ring + 70}>
             {L.stacked ? 'Work between people and agents shows here.' : 'When people and agents hand work to each other, it shows here as it happens.'}
@@ -657,6 +687,75 @@ export function OrgMap({
       </svg>
     </div>
   );
+}
+
+/**
+ * The squares moving between people and agents. They animate on their own, so the rest of
+ * the map is drawn only when something it shows has changed.
+ */
+function Flights({
+  flights,
+  curve,
+  follow,
+  name,
+  onFollow,
+  onLanded,
+}: {
+  flights: Flight[];
+  curve: (a: string, b: string) => Curve | null;
+  follow: string | null;
+  name: (id: string) => string;
+  onFollow: (rootId: string) => void;
+  onLanded: () => void;
+}) {
+  const [, frame] = useState(0);
+  useEffect(() => {
+    if (!flights.length) return;
+    let raf = 0;
+    const tick = () => {
+      const t = performance.now();
+      if (flights.some((f) => t - f.start < FLIGHT_MS)) {
+        frame((n) => n + 1);
+        raf = requestAnimationFrame(tick);
+      } else onLanded();
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [flights]);
+  const t = performance.now();
+  return (
+    <g className="map-flights">
+      {flights.map((f) => {
+        if (follow && f.step.rootId !== follow) return null;
+        const k = curve(f.step.from, f.step.to);
+        const p = (t - f.start) / FLIGHT_MS;
+        if (!k || p < 0 || p > 1) return null;
+        const [x, y] = cubic(k, p * p * (3 - 2 * p));
+        return (
+          <g
+            key={f.key + f.start}
+            className={`map-token${solid(f.step.kind) ? ' is-solid' : ''}`}
+            onClick={() => onFollow(f.step.rootId)}
+          >
+            <title>{sentence(f.step, name)} · click to follow this piece of work</title>
+            <rect x={x - 5} y={y - 5} width={10} height={10} rx={1.5} />
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+function useReducedMotion() {
+  const query = '(prefers-reduced-motion: reduce)';
+  const [reduce, setReduce] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const change = () => setReduce(m.matches);
+    m.addEventListener('change', change);
+    return () => m.removeEventListener('change', change);
+  }, []);
+  return reduce;
 }
 
 const narrowCard = (w: number) => w < 200;
