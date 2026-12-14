@@ -50,6 +50,8 @@ it('closes promptly when a connection was opened but no request was sent', async
   const { app } = await createApp(s);
   await app.listen({ host: '127.0.0.1', port: 0 });
   const socket = connect((app.server.address() as any).port, '127.0.0.1');
+  // Being cut off is expected here (macOS reports it as a reset).
+  socket.on('error', () => {});
   await new Promise((r) => socket.once('connect', r));
   const ended = new Promise((r) => socket.once('close', r));
   const t = Date.now();
