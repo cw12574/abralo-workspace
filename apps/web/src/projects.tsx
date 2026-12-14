@@ -500,8 +500,11 @@ export function ProjectView({
   onRemoved,
   fail,
   startAdding = false,
+  map = null,
 }: {
   project: Project;
+  /** The team on the organization map, shown under the team list. */
+  map?: React.ReactNode;
   startAdding?: boolean;
   employees: Member[];
   providers: ProviderInfo[];
@@ -688,6 +691,8 @@ export function ProjectView({
             </div>
           )}
         </section>
+
+        {map}
 
         <section className="project-section project-where">
           <div className="project-section-head">

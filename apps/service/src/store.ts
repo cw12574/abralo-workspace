@@ -15,6 +15,7 @@ import type {
 import { validTransition } from '../../../packages/contracts/src/index.js';
 import * as schema from './schema.js';
 import { migrateAgentCapabilities } from './agent-capabilities.js';
+import { migrateHandoffs } from './handoffs.js';
 export const uid = () => randomUUID();
 export const now = () => new Date().toISOString();
 // Messages replaced by editing and resending an earlier message stay saved but out of view.
@@ -113,6 +114,7 @@ export class Store {
     this.orm = drizzle(this.db, { schema });
     this.bus.setMaxListeners(0);
     this.migrate();
+    migrateHandoffs(this);
     this.replay = new EventReplay(this);
     simplifyWorkspace(this);
     migrateAgentCapabilities(this);
@@ -182,6 +184,10 @@ export class Store {
       this.db.exec('ALTER TABLE memories ADD COLUMN owner_id TEXT');
     this.db.exec(
       'CREATE INDEX IF NOT EXISTS memories_owner_scope ON memories(owner_id,scope,deleted,created_at)',
+    );
+    // The organization overview reads runs by employee and end time, and by request.
+    this.db.exec(
+      'CREATE INDEX IF NOT EXISTS run_employee_state ON runs(employee_id,state,updated_at); CREATE INDEX IF NOT EXISTS run_message ON runs(message_id)',
     );
   }
   all(sql: string, ...params: any[]): any[] {
@@ -386,9 +392,11 @@ export class Store {
   createEmployee(ownerId: string, input: any) {
     const id = uid(),
       dmId = uid();
+    const { canDelegate, ...rest } = input;
     const e: Employee = {
-      ...input,
-      canDelegate: input.canDelegate === true,
+      ...rest,
+      // Only a choice someone made is saved; otherwise the default applies (delegatesToAnyone).
+      ...(typeof canDelegate === 'boolean' ? { canDelegate } : {}),
       id,
       kind: 'agent',
       ownerId,
@@ -424,6 +432,11 @@ export class Store {
       editedAt: row.edited_at || undefined,
       deletedAt: row.deleted_at || undefined,
       runId: row.run_id,
+      // A brief one agent sent another, or the result that came back: it can be shown on the map.
+      ...(row.kind === 'agent' &&
+      this.one('SELECT 1 FROM handoffs WHERE id=? OR result_message_id=?', row.id, row.id)
+        ? { handoff: true }
+        : {}),
       ...(row.version
         ? {
             version: row.version,

@@ -4442,3 +4442,8 @@ dialog form > button {
     box-shadow: 0 0 0 10px transparent;
   }
 }
+
+/* "Show on map" on a hand-off message: as quiet as the "posted in" link beside it. */
+.message-on-map .glyph {
+  flex: none;
+}

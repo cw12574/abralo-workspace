@@ -63,7 +63,8 @@ try {
       await expect(composer).toHaveValue(/summarize the emails that need me/);
       const employee = store.all('SELECT data FROM employees').map((r) => JSON.parse(r.data));
       expect(employee).toHaveLength(1);
-      expect(employee[0]).toMatchObject({ name: 'Inbox Helper', role: 'Keeps on top of email', harness: 'codex', canDelegate: false });
+      expect(employee[0]).toMatchObject({ name: 'Inbox Helper', role: 'Keeps on top of email', harness: 'codex' });
+      expect(employee[0].canDelegate).toBeUndefined();
       expect(employee[0].instructions).toContain('Gmail');
       expect(store.all('SELECT id FROM messages')).toHaveLength(0);
       await page.screenshot({ path: `evidence/first-employee-4-${width}-light.png` });
