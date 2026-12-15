@@ -12,6 +12,14 @@ const run = promisify(execFile);
 const appId = 'Abralo.Desktop';
 let registration: Promise<void> | undefined;
 
+/**
+ * People who can sign in on this computer's desktop. Friends (role 'remote') and
+ * teammates who reach Abralo only through their own browser (no password here)
+ * don't share it, and removed teammates can't sign in at all.
+ */
+const DESKTOP_HUMANS =
+  "SELECT id FROM humans WHERE role='owner' OR (role='member' AND password IS NOT NULL) LIMIT 2";
+
 export function nativeNotificationsAvailable(s: Store, userId: string): boolean {
   // Local previews and source checkouts use the same desktop as installed builds.
   // Installation location is not a delivery capability or an ownership check.
@@ -20,8 +28,7 @@ export function nativeNotificationsAvailable(s: Store, userId: string): boolean 
     return false;
   // A Windows session belongs to one person. Never put another member's private
   // messages on the current desktop when the workspace has multiple humans.
-  // Friends on their own computers (role 'remote') don't share this desktop.
-  const humans = s.all("SELECT id FROM humans WHERE role<>'remote' LIMIT 2");
+  const humans = s.all(DESKTOP_HUMANS);
   if (humans.length !== 1 || humans[0].id !== userId) return false;
   try { helperPath(); return true; } catch { return false; }
 }
@@ -75,8 +82,7 @@ const nativeOff = () => process.env.WORKSPACE_NATIVE_NOTIFICATIONS === 'off' || 
 
 export async function prepareNativeNotifications(s: Store): Promise<void> {
   if (nativeOff()) return;
-  // Friends on their own computers (role 'remote') don't share this desktop.
-  const humans = s.all("SELECT id FROM humans WHERE role<>'remote' LIMIT 2");
+  const humans = s.all(DESKTOP_HUMANS);
   if (humans.length === 1 && nativeNotificationsAvailable(s, humans[0].id))
     await ensureRegistered();
 }

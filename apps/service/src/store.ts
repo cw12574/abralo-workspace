@@ -631,6 +631,16 @@ export class Store {
       return { ...message, clientKey: input.key };
     })();
   }
+  /** Who else must approve before a run waiting for permission can go on: the agent's owner, for a teammate's task. */
+  approverOf(r: { id: string; user_id: string; state: string }) {
+    if (r.state !== 'waiting_permission') return {};
+    const h = this.one(
+      "SELECT h.id,h.name FROM decisions d JOIN humans h ON h.id=d.user_id WHERE d.run_id=? AND d.state='pending' AND d.user_id<>? LIMIT 1",
+      r.id,
+      r.user_id,
+    );
+    return h ? { approverId: h.id, approver: h.name } : {};
+  }
   transition(id: string, state: RunState, error: string | null = null) {
     const r = this.one('SELECT * FROM runs WHERE id=?', id);
     if (!r || !validTransition(r.state, state))
@@ -646,6 +656,7 @@ export class Store {
       ...r,
       state,
       error,
+      ...this.approverOf({ ...r, state }),
       limit: this.setting('run.limit.' + id),
       autoResume: this.setting('run.autoResume.' + id, false),
     });

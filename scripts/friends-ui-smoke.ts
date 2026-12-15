@@ -56,6 +56,7 @@ let c = await open(chris, 'light');
 await c.goto(chris.address);
 await c.getByRole('button', { name: 'Add employee' }).first().click();
 await c.getByRole('dialog').getByRole('button', { name: 'Human' }).click();
+await c.getByText('Or link with a friend who has their own Abralo').click();
 await c.getByRole('button', { name: 'Create invite link' }).click();
 await expect(c.getByLabel('Invite link', { exact: true })).toHaveValue(/join#/, { timeout: 20000 });
 const link = await c.getByLabel('Invite link', { exact: true }).inputValue();

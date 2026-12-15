@@ -151,6 +151,9 @@ export class Phones {
   }
   private changed(userId: string) {
     this.store.emit('workspace.changed', null, { phones: true }, userId);
+    // A teammate joining or coming online shows in the owner's sidebar too.
+    for (const { id } of this.store.all("SELECT id FROM humans WHERE role='owner' AND id<>?", userId))
+      this.store.emit('workspace.changed', null, { phones: true }, id);
   }
 
   // ------------------------------------------------------------ public surface
@@ -174,8 +177,12 @@ export class Phones {
     return row?.state === 'paired' ? row : null;
   }
 
-  /** A single-use pairing link, shown as a QR code, valid for ten minutes. */
-  async pair(userId: string, ownerName: string) {
+  /**
+   * A single-use pairing link, shown as a QR code, valid for ten minutes.
+   * A teammate's link is the same, made for that teammate and valid for longer,
+   * because it is sent to them rather than scanned on the spot.
+   */
+  async pair(userId: string, ownerName: string, options: { minutes?: number; computer?: string } = {}) {
     await this.ready();
     // One code at a time: a new code replaces any unused one.
     for (const old of this.rows().filter((r) => r.user_id === userId && r.state === 'pairing'))
@@ -184,7 +191,7 @@ export class Phones {
     const token = b64(randomBytes(24));
     const key = randomBytes(32);
     await this.call('POST', '/v1/spaces', { space });
-    const expiresAt = Date.now() + PAIRING_MINUTES * 60000;
+    const expiresAt = Date.now() + (options.minutes ?? PAIRING_MINUTES) * 60000;
     await this.call('POST', `/v1/spaces/${space}/invites`, { hash: sha256(token), expiresAt });
     this.secrets.keys[space] = b64(key);
     this.vault!.set('phones', this.secrets);
@@ -205,7 +212,7 @@ export class Phones {
     );
     this.listen(space);
     const first = ownerName.trim().split(/\s+/)[0];
-    const name = first && first !== 'You' ? `${first}'s computer` : 'Your computer';
+    const name = options.computer || (first && first !== 'You' ? `${first}'s computer` : 'Your computer');
     const code = encodeInvite({ v: PROTOCOL_VERSION, r: this.relay, s: space, t: token, k: b64(key), n: name });
     return { id, url: `${this.relay}/pair#${code}`, expiresAt: new Date(expiresAt).toISOString() };
   }
@@ -216,6 +223,52 @@ export class Phones {
     if (!row || row.user_id !== userId) return { state: 'gone' as const };
     if (row.state === 'paired') return { state: 'paired' as const, name: row.name };
     return { state: Date.parse(row.expires_at) < Date.now() ? ('expired' as const) : ('waiting' as const) };
+  }
+
+  /** A teammate's devices and unused link, for the owner's list of people. */
+  devicesOf(userId: string) {
+    const rows = this.rows().filter((r) => r.user_id === userId);
+    const paired = rows.filter((r) => r.state === 'paired');
+    const link = rows.find((r) => r.state === 'pairing' && Date.parse(r.expires_at) > Date.now());
+    return {
+      joined: paired.length > 0,
+      online: paired.some((r) => this.online.has(r.space)),
+      lastSeenAt: paired.map((r) => r.last_seen_at || '').sort().pop() || null,
+      linkExpiresAt: link?.expires_at || null,
+      // Someone opened the link while this computer was unreachable and never finished joining.
+      linkUsedAt: (link && this.store.setting('phone.linkUsed.' + link.id)) || null,
+      devices: paired.map((r) => ({
+        id: r.id,
+        name: r.name,
+        online: this.online.has(r.space),
+        lastSeenAt: r.last_seen_at,
+      })),
+    };
+  }
+
+  /**
+   * The relay uses a link up when it is opened, before this computer has answered.
+   * Opened while this computer was asleep, it can't be opened again, so note it for
+   * the owner, who can make a new one. (A browser that kept its half joins by itself.)
+   */
+  private async checkLink(row: PhoneRow) {
+    if (row.state !== 'pairing' || this.store.setting('phone.linkUsed.' + row.id)) return;
+    try {
+      const state = await this.call('GET', `/v1/spaces/${row.space}/online`);
+      const current = this.row(row.id);
+      if (state?.paired && current?.state === 'pairing') {
+        this.store.set('phone.linkUsed.' + row.id, now());
+        this.changed(row.user_id);
+      }
+    } catch {
+      /* Checked again on the next reconnect. */
+    }
+  }
+
+  /** Disconnects every device a person has, and any link they haven't used yet. */
+  async forgetUser(userId: string) {
+    for (const row of this.rows().filter((r) => r.user_id === userId)) await this.forget(row);
+    this.changed(userId);
   }
 
   async revoke(userId: string, id: string) {
@@ -234,6 +287,7 @@ export class Phones {
 
   private async forget(row: PhoneRow) {
     this.store.run('DELETE FROM phones WHERE id=?', row.id);
+    this.store.run('DELETE FROM settings WHERE key=?', 'phone.linkUsed.' + row.id);
     this.store.run("DELETE FROM subscriptions WHERE json_extract(data,'$.phone')=?", row.id);
     this.listeners.get(row.space)?.abort();
     this.listeners.delete(row.space);
@@ -290,6 +344,7 @@ export class Phones {
           }
           if (!res.ok || !res.body) throw new Error('listen');
           delay = 1000;
+          void this.checkLink(row);
           await this.readCalls(space, res.body, controller.signal);
         } catch {
           /* Reconnect below. */
@@ -388,11 +443,12 @@ export class Phones {
     const method = String(request.method || 'GET').toUpperCase();
     if (!safeTunnelPath(request.path) || !/^(GET|HEAD|POST|PUT|PATCH|DELETE)$/.test(method))
       return reply.json(400, { error: 'Bad request.' });
-    if (remoteBlocked(method, request.path)) return reply.json(403, { error: 'Not available from a phone.' });
+    if (remoteBlocked(method, request.path))
+      return reply.json(403, { error: 'Not available here. Use Abralo on the computer it runs on.' });
     const origin = this.options.origin();
     if (!origin) return reply.json(503, { error: 'Abralo is starting.' });
     const body = request.body ? Buffer.from(request.body, 'base64') : undefined;
-    if (body && body.length > MAX_CALL_BODY) return reply.json(413, { error: 'Too large to send from a phone.' });
+    if (body && body.length > MAX_CALL_BODY) return reply.json(413, { error: 'Too large to send from here. The limit is 5 MB.' });
 
     const headers: Record<string, string> = {};
     for (const name of FORWARD_REQUEST) {
