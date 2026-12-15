@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, uid } from '../apps/service/src/store.js';
 import { Keys, hostMatches } from '../apps/service/src/keys.js';
-import { createAuthority, issueServerCertificate } from '../apps/service/src/x509.js';
+import { authorityWorks, createAuthority, issueServerCertificate } from '../apps/service/src/x509.js';
+import { Vault } from '../apps/service/src/vault.js';
+import { withInvalidSerial } from './invalid-serial.js';
 
 vi.setConfig({ testTimeout: 60000 });
 const cleanups: (() => any)[] = [];
@@ -61,7 +63,7 @@ function fixture(upstreamCa: string) {
     keys.register({ registerTool: (_n: string, _d: any, cb: any) => (callback = cb) }, { id: 'run', user_id: owner.id, employee_id: 'agent' });
     return callback(args).then((r: any) => JSON.parse(r.content[0].text));
   };
-  return { store, owner, keys, tool, asked };
+  return { store, owner, keys, tool, asked, supervisor };
 }
 
 // Python's requests is a real-world client worth checking, but not every machine has it.
@@ -159,4 +161,44 @@ it('never sends the key to any other site, and refuses tools without the proxy p
   // Removing the key stops it working at once.
   await f.keys.remove(f.owner.id, f.keys.list(f.owner.id)[0].id);
   expect(await f.keys.envFor(f.owner.id)).toEqual({});
+});
+
+it('replaces an unreadable saved certificate authority at start, and keeps every saved key', async () => {
+  const target = await site();
+  const f = fixture(target.ca);
+  await f.tool({ action: 'request', service: 'Example', hosts: ['localhost'], env: ['EXAMPLE_API_KEY'] });
+  await f.keys.type(f.owner.id, f.asked[0].id, 'sk_live_REAL_SECRET_123');
+  const before = f.keys.list(f.owner.id);
+  await f.keys.close();
+
+  // What about 1 in 256 installs saved before 1.1.2.
+  const vault = await Vault.open(f.store.dir);
+  const saved = vault.get('api-keys');
+  const broken = { ...saved.ca, certPem: withInvalidSerial(saved.ca.certPem) };
+  expect(authorityWorks(saved.ca)).toBe(true);
+  expect(authorityWorks(broken)).toBe(false);
+  vault.set('api-keys', { ...saved, ca: broken });
+
+  const keys = new Keys(f.store, f.supervisor, { upstreamCa: target.ca });
+  cleanups.push(() => keys.close());
+  const env = await keys.envFor(f.owner.id);
+  const repaired = vault.get('api-keys');
+  expect(authorityWorks(repaired.ca)).toBe(true);
+  expect(repaired.values).toEqual(saved.values);
+  expect(repaired.proxyToken).toBe(saved.proxyToken);
+  expect(keys.list(f.owner.id)).toEqual(before);
+  const ca = readFileSync(join(f.store.dir, 'key-proxy', 'abralo-ca.pem'), 'utf8');
+  expect(ca).toBe(repaired.ca.certPem);
+
+  // A real tool gets through with the key saved before the repair.
+  const out = await run(process.execPath, ['-e', nodeFetch(`https://localhost:${target.port}/`, '{headers:{authorization:"Bearer "+process.env.EXAMPLE_API_KEY}}')], env);
+  expect(out).toBe('ok');
+  expect(target.seen[0].auth).toBe('Bearer sk_live_REAL_SECRET_123');
+
+  // A working authority is left alone from then on.
+  await keys.close();
+  const again = new Keys(f.store, f.supervisor, { upstreamCa: target.ca });
+  cleanups.push(() => again.close());
+  await again.envFor(f.owner.id);
+  expect(vault.get('api-keys').ca).toEqual(repaired.ca);
 });
