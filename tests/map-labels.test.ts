@@ -1,0 +1,50 @@
+import { expect, it } from 'vitest';
+import { personBoxes, pillSize, placePills, type Box, type Pt } from '../apps/web/src/map-labels.js';
+
+const line = (A: Pt, B: Pt) => (t: number): Pt => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t];
+const boxOf = (at: Pt, text: string): Box => {
+  const { w, h } = pillSize(text);
+  return { x: at[0] - w / 2, y: at[1] - h / 2, w, h };
+};
+const hits = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+it('puts a label in the middle of its line when nothing is in the way', () => {
+  const spots = placePills([{ key: 'a', text: 'waiting 1 h', at: line([0, 100], [400, 100]) }], [], { w: 400, h: 200 });
+  expect(spots.get('a')).toEqual({ at: [200, 100], text: 'waiting 1 h' });
+});
+
+it('moves a label off a person’s name, and off other labels', () => {
+  const person: Pt = [300, 150];
+  const obstacles = personBoxes(person, 'Chris · you');
+  // Two agents on the left, both waiting for the same person, with lines close together.
+  const items = [
+    { key: 'a', text: 'waiting 1 h', at: line([180, 130], person) },
+    { key: 'b', text: 'waiting 10 h', at: line([180, 175], person) },
+  ];
+  const spots = placePills(items, obstacles, { w: 600, h: 300 }, 0.85);
+  const a = boxOf(spots.get('a')!.at, spots.get('a')!.text);
+  const b = boxOf(spots.get('b')!.at, spots.get('b')!.text);
+  for (const o of obstacles) {
+    expect(hits(a, o)).toBe(false);
+    expect(hits(b, o)).toBe(false);
+  }
+  expect(hits(a, b)).toBe(false);
+});
+
+it('falls back to the shorter text only when the full one cannot fit', () => {
+  // A 70px gap between a card and a person: "waiting 9 min" (98px) cannot fit, "9 min" can.
+  const card: Box = { x: 0, y: 0, w: 200, h: 300 };
+  const person: Pt = [300, 150];
+  const obstacles = [card, ...personBoxes(person, 'Sam · you'), { x: 200, y: 0, w: 200, h: 120 }, { x: 200, y: 185, w: 200, h: 115 }];
+  const spots = placePills(
+    [{ key: 'a', text: 'waiting 9 min', short: '9 min', at: line([190, 150], person) }],
+    obstacles,
+    { w: 400, h: 300 },
+  );
+  expect(spots.get('a')!.text).toBe('9 min');
+  const roomy = placePills([{ key: 'a', text: 'waiting 9 min', short: '9 min', at: line([190, 150], [600, 150]) }], [card], {
+    w: 800,
+    h: 300,
+  });
+  expect(roomy.get('a')!.text).toBe('waiting 9 min');
+});
