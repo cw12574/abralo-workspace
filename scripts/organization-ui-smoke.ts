@@ -230,6 +230,26 @@ try {
     await expect(page.locator('.conversation-header h1')).toHaveText('Inbox Helper');
     await page.close();
   }
+  // A request that fails as the screen opens is tried again by itself: no blank screen, no message.
+  {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.context().addCookies([{ name: 'workspace', value: headers.cookie.slice('workspace='.length), url: address }]);
+    await page.addInitScript(() => localStorage.setItem('active-view', 'organization'));
+    let drop = 1;
+    await page.route('**/api/organization?*', (route) => (drop-- > 0 ? route.abort() : route.continue()));
+    await page.goto(address);
+    await expect(page.locator('.org-map')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('.error-bar')).toHaveCount(0);
+
+    // Out of reach for longer: it says so, then fills in and takes the message down by itself.
+    drop = 4;
+    await page.reload();
+    await expect(page.locator('.error-bar')).toContainText('Cannot reach Abralo', { timeout: 10000 });
+    await expect(page.locator('.org-map')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('.error-bar')).toHaveCount(0);
+    await page.close();
+  }
   if (errors.length) throw new Error('Page errors: ' + errors.join('; '));
   const visited = store.setting('organization.visited.' + owner.id);
   if (Date.parse(visited) < Date.now() - 5 * 60000) throw new Error('The visit was not recorded.');

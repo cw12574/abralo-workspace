@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { api } from './api';
+import { retryingLoad } from './retrying-load';
 import { Avatar } from './primitives';
 import { HandoffGlyph, OrganizationGlyph } from './project-glyphs';
 import { ProjectMark, type Project } from './projects';
@@ -169,7 +170,7 @@ export function OrganizationView({
   /** Employee ids in the sidebar's order, so both read the same way. */
   order: string[];
   onOpen: (conversationId: string, threadId?: string | null) => void;
-  fail: (message: string) => void;
+  fail: Dispatch<SetStateAction<string>>;
   /** Arrive following the work a message belongs to, or with someone chosen. */
   intent?: MapIntent | null;
 }) {
@@ -221,20 +222,23 @@ export function OrganizationView({
   const narrow = useNarrow(760);
 
   useEffect(() => {
-    let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let lastLoad = 0;
+    const overview = retryingLoad<Overview>({
+      request: () => api('/organization?map=1' + (since.current ? '&since=' + encodeURIComponent(since.current) : '')),
+      loaded: (next) => {
+        if (firstVisit.current === null) firstVisit.current = next.firstVisit;
+        setData({ ...next, firstVisit: firstVisit.current });
+        // "While you were away" stays put while the screen is open.
+        if (!since.current) since.current = next.since;
+      },
+      failed: fail,
+      // Take down this screen's own message, never someone else's.
+      recovered: (message) => fail((current) => (current === message ? '' : current)),
+    });
     const load = () => {
       lastLoad = Date.now();
-      return api('/organization?map=1' + (since.current ? '&since=' + encodeURIComponent(since.current) : ''))
-        .then((next: Overview) => {
-          if (!alive) return;
-          if (firstVisit.current === null) firstVisit.current = next.firstVisit;
-          setData({ ...next, firstVisit: firstVisit.current });
-          // "While you were away" stays put while the screen is open.
-          if (!since.current) since.current = next.since;
-        })
-        .catch((e) => alive && fail(e.message));
+      return overview.load();
     };
     void load();
     // At most one reload a second while agents work, and always one after the last change.
@@ -265,7 +269,7 @@ export function OrganizationView({
     window.addEventListener('pagehide', leave);
     document.addEventListener('visibilitychange', hidden);
     return () => {
-      alive = false;
+      overview.stop();
       leave();
       clearTimeout(timer);
       clearInterval(tick);
