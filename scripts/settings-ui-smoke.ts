@@ -186,25 +186,21 @@ try {
   await expect(page.locator('.sidebar nav')).not.toContainText('Rooms');
   await page.getByRole('button', { name: 'Add employee', exact: true }).click();
   await page.getByRole('button', { name: 'Human', exact: true }).click();
-  // Friends come first; inviting someone into this workspace is folded underneath.
-  await page.getByText('Or invite someone to use this workspace', { exact: true }).click();
-  await page.getByRole('button', { name: 'Create invitation', exact: true }).click();
-  const invitation = page.getByLabel('Invitation link');
-  await expect(invitation).toBeVisible();
-  const linkBounds = (await invitation.boundingBox())!;
-  const copyBounds = (await page.getByRole('button', { name: 'Copy invitation' }).boundingBox())!;
-  if (copyBounds.y - (linkBounds.y + linkBounds.height) < 12)
-    throw Error('Invitation controls touch');
-  const captionBounds = (await page
-    .getByText('Expires in 24 hours.', { exact: false })
-    .boundingBox())!;
-  if (captionBounds.y - (copyBounds.y + copyBounds.height) < 12)
-    throw Error('Invitation help touches action');
+  // A teammate comes first (making their link is checked in teammates-ui-smoke.ts, with
+  // a local relay); linking with a friend's own Abralo is folded underneath.
+  const theirName = page.getByLabel('Their name');
+  await expect(theirName).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Get invite link', exact: true })).toBeDisabled();
+  await theirName.fill('Morgan');
+  const nameBounds = (await theirName.boundingBox())!;
+  const getBounds = (await page.getByRole('button', { name: 'Get invite link' }).boundingBox())!;
+  if (getBounds.y - (nameBounds.y + nameBounds.height) < 12) throw Error('Invitation controls touch');
+  await expect(page.getByText('Or link with a friend who has their own Abralo', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'evidence/invitation-spacing-dark.png' });
   await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
   await page.screenshot({ path: 'evidence/invitation-spacing-light.png' });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole('button', { name: 'Copy invitation' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Get invite link' })).toBeVisible();
   if (await page.getByRole('dialog').evaluate((el) => el.scrollWidth > el.clientWidth))
     throw Error('Invitation overflow');
   await page.screenshot({ path: 'evidence/invitation-spacing-mobile.png' });

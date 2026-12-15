@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Avatar } from './primitives';
 import { ProjectMark, type Project } from './projects';
+import { personBoxes, placePills, type Box } from './map-labels';
 
 // The organization as a map: teams of agents down each side, the people in the middle,
 // and the work passing between them. Everything on it is a record of what happened:
@@ -73,30 +74,33 @@ type Side = 'left' | 'right' | 'middle' | 'below';
  * narrow screen the people sit along the top and the teams, folded, stack below them.
  * Drawn at the real width, so text is always its true size.
  */
-export function layout(teams: Team[], people: MapData['people'], folded: boolean, W: number) {
+export function layout(teams: Team[], people: MapData['people'], folded: boolean, W: number, waiting = false) {
   const at: Record<string, Pt> = {};
   const side: Record<string, Side> = {};
   const cards: { team: Team; side: Side; x: number; y: number; w: number; h: number }[] = [];
   if (W < STACK_BELOW) {
     const w = (W - 36) / 2;
     const gap = Math.min(76, (W - 40) / Math.max(1, people.length));
+    // Room between the people and the teams for "waiting" labels, only when there are some.
+    const top = 112 + (waiting ? 30 : 0);
     people.forEach((p, i) => {
       at[p.id] = [W / 2 + (i - (people.length - 1) / 2) * gap, 52];
       side[p.id] = 'middle';
     });
     teams.forEach((t, i) => {
       const x = 12 + (i % 2) * (w + 12);
-      const y = 112 + Math.floor(i / 2) * 90;
+      const y = top + Math.floor(i / 2) * 90;
       cards.push({ team: t, side: 'below', x, y, w, h: 78 });
       t.members.forEach((a) => {
         at[a.id] = [x + w / 2, y];
         side[a.id] = 'below';
       });
     });
-    const H = 112 + Math.ceil(teams.length / 2) * 90 + 8;
+    const H = top + Math.ceil(teams.length / 2) * 90 + 8;
     return { H, at, side, cards, center: [W / 2, 52] as Pt, ring: 0, stacked: true };
   }
-  const cardW = Math.max(204, Math.min(250, W * 0.27));
+  // Narrow maps keep a little more room in the middle, for the people and their labels.
+  const cardW = Math.max(W < 700 ? 176 : 204, Math.min(250, W * 0.27));
   const height = (t: Team) => (folded ? 78 : HEAD + Math.max(1, t.members.length) * ROW + 8);
   const sides: [Team[], Team[]] = [[], []];
   const used = [0, 0];
@@ -253,7 +257,8 @@ export function OrgMap({
     if (loose.length) list.push({ id: 'loose', name: list.length ? 'Other employees' : 'Employees', project: null, members: loose });
     return list;
   }, [agents, projects]);
-  const L = useMemo(() => layout(teams, map.people, folded, W), [teams, map.people, folded, W]);
+  const waiting = map.waits.length > 0;
+  const L = useMemo(() => layout(teams, map.people, folded, W, waiting), [teams, map.people, folded, W, waiting]);
   const teamOf = useMemo(() => {
     const m = new Map<string, string>();
     teams.forEach((t) => t.members.forEach((a) => m.set(a.id, t.id)));
@@ -395,6 +400,49 @@ export function OrgMap({
   const free = agents.filter((a) => a.state === 'idle').length;
   const insideTeam = (t: Team) =>
     shown.filter((s) => s.kind === 'handoff' && teamOf.get(s.from) === t.id && teamOf.get(s.to) === t.id).length;
+
+  // The line already joins the two; its label says what the line means and for how long.
+  const waitLabels = (() => {
+    // Agents folded into one team card share a line to the person: one label says how
+    // many wait, and for how long the longest has.
+    const shared = new Map<string, { w: (typeof waits)[number]; k: Curve; n: number; faded: boolean }>();
+    for (const w of waits) {
+      // Following one piece of work, only its own wait shows.
+      if (follow && map.working[w.employeeId] !== follow) continue;
+      const k = curve(w.employeeId, w.userId);
+      if (!k) continue;
+      const faded = !!focus && !inStory && w.employeeId !== focus && w.userId !== focus;
+      const key = `${k.A.join()}|${k.B.join()}`;
+      const line = shared.get(key);
+      if (!line) shared.set(key, { w, k, n: 1, faded });
+      else {
+        line.n++;
+        line.faded &&= faded;
+        if (w.since && (!line.w.since || w.since < line.w.since)) line.w = w;
+      }
+    }
+    const lines = [...shared.values()].map((l) => {
+      const long = l.w.since ? minutes(now - Date.parse(l.w.since)) : '';
+      const label = l.n > 1 ? `${l.n} waiting${long ? ' · ' + long : ''}` : `waiting${long ? ' ' + long : ''}`;
+      // Crowded: a group keeps its count, one agent keeps its time; the dashed line says the rest.
+      const short = l.n > 1 ? `${l.n} waiting` : long || undefined;
+      return { ...l, label, short: short !== label ? short : undefined };
+    });
+    if (!lines.length) return [];
+    const obstacles: Box[] = [
+      ...map.people.flatMap((p) => (L.at[p.id] ? personBoxes(L.at[p.id], p.you ? `${p.name} · you` : p.name) : [])),
+      ...L.cards.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h })),
+      // The small PERSON or PEOPLE caption above them.
+      { x: L.center[0] - 32, y: (L.stacked ? 14 : L.center[1] - L.ring - 42) - 8, w: 64, h: 16 },
+    ];
+    const spots = placePills(
+      lines.map((l) => ({ key: l.w.employeeId, text: l.label, short: l.short, at: (t: number) => cubic(l.k, t) })),
+      obstacles,
+      { w: W, h: L.H },
+      L.stacked ? 0.35 : 0.5,
+    );
+    return lines.map((l) => ({ ...l, ...spots.get(l.w.employeeId)! }));
+  })();
 
   const pill = (text: string, [x, y]: Pt, solidPill = false) => {
     const w = text.length * 6.3 + 16;
@@ -648,21 +696,12 @@ export function OrgMap({
             );
           })}
 
-        {/* Waiting labels sit on top of everything, nearer the agent than the person. */}
-        {waits.map((w) => {
-          // Following one piece of work, only its own wait shows.
-          if (follow && map.working[w.employeeId] !== follow) return null;
-          const k = curve(w.employeeId, w.userId);
-          if (!k) return null;
-          const faded = focus && !inStory && w.employeeId !== focus && w.userId !== focus;
-          // The line already joins the two; the label says what the line means and for how long.
-          const label = `waiting${w.since ? ' ' + minutes(now - Date.parse(w.since)) : ''}`;
-          return (
-            <g key={'p' + w.employeeId} style={{ opacity: faded ? 0.15 : 1 }}>
-              {pill(label, cubic(k, L.stacked ? 0.35 : 0.5))}
-            </g>
-          );
-        })}
+        {/* Waiting labels sit on top of everything, by their line but clear of anyone's name. */}
+        {waitLabels.map(({ w, text, at, faded }) => (
+          <g key={'p' + w.employeeId} style={{ opacity: faded ? 0.15 : 1 }}>
+            {pill(text, at)}
+          </g>
+        ))}
 
         </g>
         <Flights

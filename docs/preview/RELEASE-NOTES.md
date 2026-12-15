@@ -1,3 +1,8 @@
+# Unreleased
+
+## Fixed
+- **Installing an update while Abralo is running now works.** Before, the new version quietly refused to start because the old one was still running in the background, so opening Abralo did nothing and the browser kept showing the old version. Installing now switches the running Abralo to the new version straight away, keeping your workspace and sign-in. Any task running at that moment is marked interrupted, as after a restart.
+
 # Abralo 1.1.0
 
 ## New

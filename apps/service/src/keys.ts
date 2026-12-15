@@ -211,6 +211,15 @@ export class Keys {
       },
       async ({ action, service, hosts, env, keyUrl, reason }: any) => {
         const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
+        // Keys belong to the person who saved them on this computer. A teammate's task
+        // can't add one, and it would be the owner's to give anyway.
+        const agentOwner = this.store.user(this.store.employee(run.employee_id)?.ownerId || '');
+        const requester = this.store.user(run.user_id);
+        if (agentOwner && requester && agentOwner.id !== requester.id)
+          return text({
+            unavailable: true,
+            reason: `API keys can only be added by ${agentOwner.name}, who runs Abralo on this computer, and are used only in their own conversations. Tell ${requester.name} plainly that this needs ${agentOwner.name}: they can ask ${agentOwner.name} to run this part from their own conversation with you. Continue without the key if you can.`,
+          });
         if (action === 'list')
           return text(this.list(run.user_id).map((k) => ({ service: k.service, hosts: k.hosts, env: k.env })));
         if (!service || !hosts || !env) return text({ error: 'Give service, hosts and env.' });
