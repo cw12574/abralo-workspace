@@ -1,6 +1,7 @@
 import { chromium, expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { morningZone } from './story-clock.js';
 
@@ -9,7 +10,7 @@ import { morningZone } from './story-clock.js';
 // its own clip so it can be cut to the voice-over.
 //
 //   npx vite build --config apps/web/vite.config.ts --configLoader native
-//   npx tsx scripts/demo/record-northwind.ts [output-directory]
+//   npx tsx scripts/demo/record-northwind.ts [output-directory] [invite]   (invite: that clip only)
 //
 // Clips are 1920x1080 H.264 (the phone clip is 1170x2532), captured frame by frame from
 // Chrome rather than with Playwright's low-bitrate video. Headless Chrome draws no mouse
@@ -107,8 +108,8 @@ async function point(shot: Shot, target: Locator, ms?: number) {
   const box = (await target.boundingBox())!;
   await glide(shot, box.x + box.width / 2, box.y + box.height / 2, ms);
 }
-async function click(shot: Shot, target: Locator, pause = 250) {
-  await point(shot, target);
+async function click(shot: Shot, target: Locator, pause = 250, travel?: number) {
+  await point(shot, target, travel);
   await sleep(pause);
   await shot.page.mouse.down();
   await sleep(90);
@@ -168,6 +169,8 @@ const HD = { width: 1920, height: 1080 };
 const PHONE = { width: 390, height: 844, scale: 3, touch: true };
 const PHONE_SIZE = { width: 1170, height: 2532 };
 const GALLERY = { width: 1270, height: 760, scale: 1 };
+/** Made up, like everyone else in Northwind Labs. */
+const INVITED = 'Jordan Lee';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 
 async function still(page: Page, name: string) {
@@ -176,7 +179,100 @@ async function still(page: Page, name: string) {
   return file;
 }
 
+/**
+ * 06 (56–66s): invite a teammate, then the teammate opens the link in their own browser.
+ * Two browsers, so two recordings joined with a straight cut.
+ */
+async function recordInvite() {
+  const t = await startNorthwind(staticRoot);
+  const owner = await open(browser, t, { ...LAPTOP, view: 'organization' });
+  await owner.page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: t.address });
+  // Off camera: the button is below the employees, so have it in view and the pointer near it.
+  const inviteButton = owner.page.getByRole('button', { name: 'Invite a teammate' });
+  await inviteButton.scrollIntoViewIfNeeded();
+  await glide(owner, 420, 640, 100);
+  let stop = await film(owner, '06-part-1', HD);
+  await click(owner, inviteButton, 100, 350);
+  const dialog = owner.page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: 'Invite a teammate' })).toBeVisible();
+  await click(owner, dialog.getByLabel('Their name'), 50, 350);
+  await dialog.getByLabel('Their name').pressSequentially(INVITED, { delay: 32 });
+  await click(owner, dialog.getByRole('button', { name: 'Get invite link' }), 100, 400);
+  const field = dialog.getByLabel('Link for ' + INVITED.split(' ')[0]);
+  await expect(field).toHaveValue(/\/pair#/, { timeout: LOAD_MS });
+  await click(owner, dialog.getByRole('button', { name: 'Copy link' }), 100, 250);
+  await expect(dialog.getByText(/^Copied\./)).toBeVisible();
+  await sleep(900);
+  const first = await stop();
+  const link = await owner.page.evaluate('navigator.clipboard.readText()') as string;
+  if (link !== (await field.inputValue())) throw new Error('The copied link is not the one on screen');
+
+  // The teammate's own browser: nothing shared with the owner's, only the link.
+  const context = await browser.newContext({
+    viewport: { width: LAPTOP.width, height: LAPTOP.height },
+    deviceScaleFactor: LAPTOP.scale,
+    locale: 'en-US',
+    timezoneId: zone,
+    colorScheme: 'light',
+  });
+  await context.addInitScript(pointer(false));
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push('teammate: ' + e.message));
+  const teammate: Shot = { page, touch: false, mouse: { x: LAPTOP.width * 0.62, y: LAPTOP.height * 0.62 } };
+  await page.goto(link);
+  await expect(page.getByRole('heading', { name: 'Connected' })).toBeVisible({ timeout: LOAD_MS });
+  await page.mouse.move(teammate.mouse.x, teammate.mouse.y);
+  await sleep(400);
+  stop = await film(teammate, '06-part-2', HD);
+  await sleep(300);
+  await click(teammate, page.getByRole('button', { name: 'Open Abralo' }), 100, 350);
+  await expect(page.locator('nav')).toContainText('Marketing', { timeout: LOAD_MS });
+  await sleep(700);
+  await click(teammate, page.locator('nav').getByRole('button', { name: /^Marketing/ }).first(), 100, 450);
+  await sleep(1400);
+  const second = await stop();
+
+  const joined = join(clips, '06-invite-teammate.mp4');
+  const list = join(out, '.join.txt');
+  writeFileSync(list, [first, second].map((f) => `file '${f.replace(/\\/g, '/')}'`).join('\n'));
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', joined]);
+  for (const f of [first, second, list]) rmSync(f);
+
+  // The link was readable on screen. It works once; prove it is spent, then remove the teammate.
+  const stranger = await (await browser.newContext()).newPage();
+  await stranger.goto(link);
+  await sleep(6000);
+  if (await stranger.getByRole('heading', { name: 'Connected' }).isVisible()) throw new Error('The filmed link still works');
+  console.log('The filmed link, opened again: ' + JSON.stringify((await stranger.locator('body').innerText()).slice(0, 200)));
+  await stranger.context().close();
+  const invited = t.store.one('SELECT id FROM humans WHERE name=?', INVITED);
+  const removed = await owner.page.request.delete(t.address + '/api/teammates/' + invited.id, { headers: { 'x-workspace-request': '1' } });
+  if (!removed.ok()) throw new Error('Could not remove the invited teammate: ' + (await removed.text()));
+  await context.close();
+  await owner.page.context().close();
+  await t.close();
+  // With the workspace and its connection server gone, the address answers nothing at all.
+  const { hostname, port } = new URL(link);
+  const answers = await new Promise<boolean>((done) => {
+    const socket = connect({ host: hostname, port: Number(port), timeout: 3000 });
+    const end = (open: boolean) => {
+      socket.destroy();
+      done(open);
+    };
+    socket.on('connect', () => end(true)).on('error', () => end(false)).on('timeout', () => end(false));
+  });
+  if (answers) throw new Error('The connection server is still running');
+  console.log('The filmed link no longer works: used once, teammate removed, connection server gone');
+}
+
 try {
+  if (process.argv[3] === 'invite') {
+    await recordInvite();
+    if (errors.length) throw new Error('Page errors: ' + errors.join('; '));
+    console.log(JSON.stringify({ status: 'done', out, zone }));
+    process.exit(0);
+  }
+
   // ── The main story: one workspace, beats in order ──────────────────────────────
   const s = await startNorthwind(staticRoot);
   const E = s.E;
@@ -302,7 +398,7 @@ try {
     await g.page.context().close();
   }
   await shot.page.context().close();
-  await s.app.close();
+  await s.close();
 
   // ── 04b: the same approval at phone width, in a fresh copy ──────────────────────
   const p = await startNorthwind(staticRoot);
@@ -335,7 +431,7 @@ try {
     rmSync(phone);
   }
   await shot.page.context().close();
-  await p.app.close();
+  await p.close();
 
   // ── 05: the routine, then the next morning ─────────────────────────────────────
   const r = await startNorthwind(staticRoot);
@@ -367,7 +463,9 @@ try {
   await sleep(3500);
   await stop();
   await shot.page.context().close();
-  await r.app.close();
+  await r.close();
+
+  await recordInvite();
 
   if (errors.length) throw new Error('Page errors: ' + errors.join('; '));
   writeFileSync(
@@ -381,7 +479,7 @@ try {
       '04b-approve-deploy-phone       the same approval at phone width (separate copy of the workspace)',
       '05a-routine            42–49s the "Triage the inbox" routine (every day at 7:00)',
       '05b-next-morning       49–56s While you were away, then Catch up replays the night on the map',
-      '06 (invite)            skipped: the invite flow from PR #10 is not on main yet',
+      '06-invite-teammate     56–66s invite a teammate and copy the link; cut to the teammate opening it in their own browser',
       '07-organization-end    66–75s organization screen to close on',
       `Recorded in time zone ${zone} so the story reads as a morning check-in.`,
     ].join('\n'),

@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { Store } from '../../apps/service/src/store.js';
 import { Supervisor } from '../../apps/service/src/supervisor.js';
 import { createApp } from '../../apps/service/src/app.js';
+import { createRelay } from '../../packages/relay/src/server.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { seedNorthwind } from './seed-northwind.js';
@@ -122,7 +123,16 @@ export async function startNorthwind(staticRoot: string, dir?: string) {
     await supervisor.catalogue.refresh(h, true);
   }
 
-  const { app, broker } = await createApp(store, { supervisor, staticRoot: resolve(staticRoot) });
+  // Teammates join through a connection server running here, never the public one. It is on
+  // 127.0.0.2 so the teammate's browser is on a different origin, as in real life. An invite
+  // link made here stops working when this process ends.
+  const relay = createRelay({ database: ':memory:', publicDir: resolve('packages/relay/public') });
+  const relayUrl = await relay.listen(0, '127.0.0.2');
+  const { app, broker } = await createApp(store, {
+    supervisor,
+    staticRoot: resolve(staticRoot),
+    phones: { relay: relayUrl },
+  });
   // Railway is never called: an approved action is answered here.
   const access = broker.access.bind(broker);
   (broker as any).access = (id: string, employeeId: string, ownerId: string, name: string) => {
@@ -138,12 +148,23 @@ export async function startNorthwind(staticRoot: string, dir?: string) {
   };
   const address = await app.listen({ host: '127.0.0.1', port: 0 });
   supervisor.origin = address;
+  // The one-time "Talk to the founder" card is already dismissed, as for anyone past their first day.
+  const dismissed = await app.inject({
+    method: 'POST',
+    url: '/api/founder-contact/dismiss',
+    headers: { cookie: 'workspace=' + store.newSession(seeded.owner.id), 'x-workspace-request': '1' },
+  });
+  if (dismissed.statusCode !== 200) throw new Error(dismissed.body);
   return {
     ...seeded,
     store,
     app,
     supervisor,
     address,
+    close: async () => {
+      await app.close();
+      await relay.close();
+    },
     cookie: () => store.newSession(seeded.owner.id),
     /** Back to "last looked yesterday evening", so each segment starts the same way. */
     resetVisit: () => store.set('organization.visited.' + seeded.owner.id, seeded.since),
