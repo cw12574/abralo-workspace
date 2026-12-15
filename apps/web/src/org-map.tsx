@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Avatar } from './primitives';
 import { ProjectMark, type Project } from './projects';
-import { personBoxes, placePills, type Box } from './map-labels';
+import { MARKER_R, personBoxes, pillSize, placeMarkers, placePills, type Box } from './map-labels';
 
 // The organization as a map: teams of agents down each side, the people in the middle,
 // and the work passing between them. Everything on it is a record of what happened:
@@ -401,6 +401,12 @@ export function OrgMap({
   const insideTeam = (t: Team) =>
     shown.filter((s) => s.kind === 'handoff' && teamOf.get(s.from) === t.id && teamOf.get(s.to) === t.id).length;
 
+  /** Each person with their name, and the small PERSON or PEOPLE caption above them. */
+  const peopleBoxes: Box[] = [
+    ...map.people.flatMap((p) => (L.at[p.id] ? personBoxes(L.at[p.id], p.you ? `${p.name} · you` : p.name) : [])),
+    { x: L.center[0] - 32, y: (L.stacked ? 14 : L.center[1] - L.ring - 42) - 8, w: 64, h: 16 },
+  ];
+
   // The line already joins the two; its label says what the line means and for how long.
   const waitLabels = (() => {
     // Agents folded into one team card share a line to the person: one label says how
@@ -430,10 +436,8 @@ export function OrgMap({
     });
     if (!lines.length) return [];
     const obstacles: Box[] = [
-      ...map.people.flatMap((p) => (L.at[p.id] ? personBoxes(L.at[p.id], p.you ? `${p.name} · you` : p.name) : [])),
+      ...peopleBoxes,
       ...L.cards.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h })),
-      // The small PERSON or PEOPLE caption above them.
-      { x: L.center[0] - 32, y: (L.stacked ? 14 : L.center[1] - L.ring - 42) - 8, w: 64, h: 16 },
     ];
     const spots = placePills(
       lines.map((l) => ({ key: l.w.employeeId, text: l.label, short: l.short, at: (t: number) => cubic(l.k, t) })),
@@ -442,6 +446,42 @@ export function OrgMap({
       L.stacked ? 0.35 : 0.5,
     );
     return lines.map((l) => ({ ...l, ...spots.get(l.w.employeeId)! }));
+  })();
+
+  // Following one piece of work: its steps in order, each with a place for its number.
+  const storySteps = (() => {
+    const steps = (story || []).flatMap((s, i) => {
+      const k = curve(s.from, s.to);
+      return k ? [{ s, k, n: i + 1 }] : [];
+    });
+    if (!steps.length) return [];
+    const obstacles: Box[] = [
+      ...peopleBoxes,
+      ...waitLabels.map(({ text, at: [x, y] }) => {
+        const { w, h } = pillSize(text);
+        return { x: x - w / 2, y: y - h / 2, w, h };
+      }),
+      ...L.cards.flatMap((c) =>
+        folded
+          ? [{ x: c.x, y: c.y, w: c.w, h: c.h }]
+          : [
+              // The team's name and count, then each agent's face and name.
+              { x: c.x, y: c.y + 8, w: c.w, h: 24 },
+              ...c.team.members.map((a) => {
+                const [x, y] = L.at[a.id];
+                return c.side === 'left' ? { x: c.x, y: y - 12, w: x + 12 - c.x, h: 24 } : { x: x - 12, y: y - 12, w: c.x + c.w - x + 12, h: 24 };
+              }),
+            ],
+      ),
+    ];
+    // Opposite ways along the same two ends are one line; folded, so are agents in one team.
+    const line = (k: Curve) => [k.A.join(), k.B.join()].sort().join('|');
+    const spots = placeMarkers(
+      steps.map(({ k }) => ({ line: line(k), at: (t: number) => cubic(k, t) })),
+      obstacles,
+      { w: W, h: L.H },
+    );
+    return steps.map((x, i) => ({ ...x, at: spots[i] }));
   })();
 
   const pill = (text: string, [x, y]: Pt, solidPill = false) => {
@@ -582,24 +622,12 @@ export function OrgMap({
 
         {/* Worn paths, or, when following one piece of work, just its path in order. */}
         {story
-          ? story.map((s, i) => {
-              const k = curve(s.from, s.to);
-              if (!k) return null;
-              // Steps along the same line spread out, so their numbers never sit on each other.
-              const pair = s.from < s.to ? s.from + s.to : s.to + s.from;
-              const before = story.slice(0, i).filter((x) => (x.from < x.to ? x.from + x.to : x.to + x.from) === pair).length;
-              const m = cubic(k, [0.5, 0.3, 0.7, 0.2, 0.8, 0.4, 0.6][before % 7]);
-              return (
-                <g key={'s' + i} className={`map-story${s.kind === 'wait' ? ' is-wait' : ''}`}>
-                  <path d={pathOf(k)} />
-                  <circle cx={m[0]} cy={m[1]} r={9} />
-                  <text x={m[0]} y={m[1] + 0.5}>
-                    {i + 1}
-                  </text>
-                  <title>{sentence(s, name)}</title>
-                </g>
-              );
-            })
+          ? storySteps.map(({ s, k, n }) => (
+              <g key={'s' + n} className={`map-story${s.kind === 'wait' ? ' is-wait' : ''}`}>
+                <path d={pathOf(k)} />
+                <title>{sentence(s, name)}</title>
+              </g>
+            ))
           : [...pairs.values()].map((p) => {
               const k = curve(p.a, p.b);
               if (!k) return null;
@@ -695,6 +723,17 @@ export function OrgMap({
               </g>
             );
           })}
+
+        {/* The numbers go above every line, so no later step's line runs through one. */}
+        {storySteps.map(({ s, n, at: [x, y] }) => (
+          <g key={'n' + n} className="map-step">
+            <circle cx={x} cy={y} r={MARKER_R} />
+            <text x={x} y={y + 0.5}>
+              {n}
+            </text>
+            <title>{sentence(s, name)}</title>
+          </g>
+        ))}
 
         {/* Waiting labels sit on top of everything, by their line but clear of anyone's name. */}
         {waitLabels.map(({ w, text, at, faded }) => (

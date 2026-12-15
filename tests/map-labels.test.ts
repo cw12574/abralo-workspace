@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { personBoxes, pillSize, placePills, type Box, type Pt } from '../apps/web/src/map-labels.js';
+import { MARKER_R, personBoxes, pillSize, placeMarkers, placePills, type Box, type Pt } from '../apps/web/src/map-labels.js';
 
 const line = (A: Pt, B: Pt) => (t: number): Pt => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t];
 const boxOf = (at: Pt, text: string): Box => {
@@ -47,4 +47,30 @@ it('falls back to the shorter text only when the full one cannot fit', () => {
     h: 300,
   });
   expect(roomy.get('a')!.text).toBe('waiting 9 min');
+});
+
+const apart = (spots: Pt[]) =>
+  Math.min(...spots.flatMap((a, i) => spots.slice(i + 1).map((b) => Math.hypot(a[0] - b[0], a[1] - b[1]))));
+/** The line between two agents one row apart in the same team, as the map draws it. */
+const neighbors = (t: number): Pt => [100 + 3 * t * (1 - t) * 64, 100 + (3 * t * t - 2 * t * t * t) * 28];
+
+it('keeps the numbers of a hand-off and its return between neighbors apart', () => {
+  // Their usual places are 10px from each other; the circles are 18px wide.
+  const spots = placeMarkers([{ line: 'a', at: neighbors }, { line: 'a', at: neighbors }], [], { w: 600, h: 300 });
+  expect(apart(spots)).toBeGreaterThan(MARKER_R * 2);
+});
+
+it('finds room for many steps between the same two, off every name', () => {
+  const names: Box[] = [
+    { x: 0, y: 88, w: 112, h: 24 },
+    { x: 0, y: 116, w: 112, h: 24 },
+  ];
+  const spots = placeMarkers(Array.from({ length: 6 }, () => ({ line: 'a', at: neighbors })), names, { w: 600, h: 300 });
+  expect(apart(spots)).toBeGreaterThan(MARKER_R * 2);
+  for (const [x, y] of spots)
+    for (const n of names) expect(hits({ x: x - MARKER_R, y: y - MARKER_R, w: MARKER_R * 2, h: MARKER_R * 2 }, n)).toBe(false);
+});
+
+it('leaves a step alone on its line in the middle', () => {
+  expect(placeMarkers([{ line: 'a', at: line([0, 100], [400, 100]) }], [], { w: 400, h: 200 })).toEqual([[200, 100]]);
 });

@@ -84,3 +84,72 @@ export function placePills(
   }
   return placed;
 }
+
+/** The numbered circles along a piece of work being followed. */
+export const MARKER_R = 9;
+/** Where along its line a step's number would rather be, by how many came before it there. */
+const SPREAD = [0.5, 0.3, 0.7, 0.2, 0.8, 0.4, 0.6];
+/** How far a number may sit to the side of its line when the line itself is full. */
+const ASIDE = [0, -12, 12, -20, 20, -30, 30, -42, 42];
+
+/**
+ * Places the numbers of a piece of work, each on its own line (`at`, 0 to 1), clear of each
+ * other and of the names and labels in `obstacles`. Two steps between neighbors share a line
+ * barely longer than two numbers, so one can only make room if the other moves too: every
+ * number settles in turn, and again, until none can do better. Returns centers, in order.
+ */
+export function placeMarkers(
+  items: { line: string; at: (t: number) => Pt }[],
+  obstacles: Box[],
+  bounds: { w: number; h: number },
+): Pt[] {
+  const onLine = new Map<string, number>();
+  const size = MARKER_R * 2;
+  const choices = items.map(({ line, at }) => {
+    const before = onLine.get(line) || 0;
+    onLine.set(line, before + 1);
+    const prefer = SPREAD[before % SPREAD.length];
+    const out: { p: Pt; cost: number }[] = [];
+    for (let i = 2; i <= 18; i++) {
+      const t = i / 20;
+      const [x, y] = at(t);
+      const [x0, y0] = at(t - 0.02);
+      const [x1, y1] = at(t + 0.02);
+      const long = Math.hypot(x1 - x0, y1 - y0) || 1;
+      for (const aside of ASIDE) {
+        const p: Pt = [x - ((y1 - y0) / long) * aside, y + ((x1 - x0) / long) * aside];
+        const box = { x: p[0] - MARKER_R, y: p[1] - MARKER_R, w: size, h: size };
+        const outside =
+          Math.max(0, -box.x) + Math.max(0, box.x + size - bounds.w) + Math.max(0, -box.y) + Math.max(0, box.y + size - bounds.h);
+        const covered = obstacles.reduce((sum, o) => sum + overlap(box, o), 0);
+        // Being readable comes first, then being on the line, then being near its middle.
+        out.push({ p, cost: covered * 10 + outside * 500 + Math.abs(aside) * 2 + Math.abs(t - prefer) * 20 });
+      }
+    }
+    return out.sort((a, b) => a.cost - b.cost);
+  });
+  const chosen = choices.map((c) => c[0].p);
+  for (let round = 0; round < 12; round++) {
+    let moved = false;
+    choices.forEach((list, i) => {
+      let best = chosen[i];
+      let least = Infinity;
+      for (const c of list) {
+        if (c.cost >= least) break;
+        let cost = c.cost;
+        for (let j = 0; j < chosen.length && cost < least; j++) {
+          if (j === i) continue;
+          const short = size + GAP - Math.hypot(c.p[0] - chosen[j][0], c.p[1] - chosen[j][1]);
+          if (short > 0) cost += 200 + short * 100;
+        }
+        if (cost < least) [best, least] = [c.p, cost];
+      }
+      if (best !== chosen[i]) {
+        chosen[i] = best;
+        moved = true;
+      }
+    });
+    if (!moved) break;
+  }
+  return chosen;
+}
