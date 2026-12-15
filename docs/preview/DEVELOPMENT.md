@@ -51,7 +51,7 @@ Default data directory: `%LOCALAPPDATA%\AgentWorkspace` on Windows, `~/Library/A
 - **Local by default.** The service listens on loopback only and refuses requests whose `Host` is not the local machine (DNS-rebinding protection) or whose `Origin` is foreign. Every state-changing request needs a custom header, and the session cookie is `HttpOnly` and `SameSite=Strict`. Remote access requires HTTPS behind your own authenticated proxy.
 - **Your accounts stay yours.** Agents sign in through their own CLIs; credentials never pass through chat. Connection secrets go to an AES-256-GCM vault whose key is protected by DPAPI on Windows and kept in a user-only file on macOS and Linux.
 - **Approvals before action.** External changes wait for an explicit decision, and an approved action runs exactly the saved arguments once.
-- **No telemetry.** Abralo sends nothing to us. Model requests go to the agent provider you chose; connections talk only to the services you connect.
+- **No telemetry.** Abralo sends nothing to us. Model requests go to the agent provider you chose; connections talk only to the services you connect. The one exception is yours to make: if you choose to leave your email in **Talk to the founder**, the service (not the browser) sends that email and anything you wrote with it to abralo.com, and nothing else. Chris uses it only to reply to you; email chris@abralo.com any time to have it deleted.
 - **Dependencies** are pinned and audited in CI (`pnpm audit`).
 - **Safe with your work.** Git tasks run in their own worktree, agents get an isolated browser per run, and desktop control (Windows) needs a time-limited permission you can revoke. Worktrees keep edits separate; they are not a security boundary.
 

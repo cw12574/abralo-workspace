@@ -89,6 +89,7 @@ import { ensureBrowserNotificationSubscription } from './browser-push';
 import { PhoneAlertsPrompt, PhoneSettings, installPhoneViewport, installTouchReveal, onPhone } from './phone-settings';
 import { DictateButton } from './dictation';
 import { FriendJoin, FriendRequests, FriendsInvite, takeJoinCode } from './friends';
+import { FounderCard, FounderDialog, FounderSettings } from './founder';
 import { TeammateInvite, TeammateList, teammatesOf, teammateStatus } from './teammates';
 import { AgentBrowser } from './agent-browser';
 import { ActivityStep } from './activity-step';
@@ -1707,6 +1708,7 @@ function App() {
           }}
         />
       )}
+      {modal === 'founder' && <FounderDialog onClose={() => setModal('')} />}
       {modal === 'teammates' && (
         <Modal title="Invite a teammate" onClose={() => setModal('')} className="teammates-dialog">
           <div className="ui-stack">
@@ -1757,6 +1759,7 @@ function App() {
         <SettingsPanel
           workspace={workspace}
           onAddAgent={() => setModal('employee')}
+          onFounder={() => setModal('founder')}
           initialTab={modal === 'model-settings' ? 'accounts' : modal === 'phone-settings' ? 'phone' : 'general'}
           onClose={() => setModal('')}
           refresh={refresh}
@@ -2902,6 +2905,9 @@ function Chat({
           )}
           <AgentBrowser conversationId={id} />
           <FriendRequests conversationId={id} fail={fail} />
+          {employee && !threadId && (
+            <FounderCard conversationId={id} settled={latestRun?.state === 'completed'} />
+          )}
           {decisions.map((d) => (
             <Decision key={d.id} decision={d} fail={fail} />
           ))}
@@ -6815,7 +6821,7 @@ function UpdatePreparationStatus() {
   </section>;
 }
 
-function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySource, fail, initialTab = 'general' }: any) {
+function SettingsPanel({ workspace: w, onAddAgent, onFounder, onClose, refresh, onMemorySource, fail, initialTab = 'general' }: any) {
   const [notificationStatus, setNotificationStatus] = useState('');
   const [notificationInfo, setNotificationInfo] = useState<any>(null);
   const [startup, setStartup] = useState<any>(null);
@@ -7015,6 +7021,7 @@ function SettingsPanel({ workspace: w, onAddAgent, onClose, refresh, onMemorySou
                 )}
               </section>
               {w.user.role === 'owner' && <UpdatePreparationStatus />}
+              {w.user.role === 'owner' && <FounderSettings onOpen={onFounder} />}
               <button
                 type="button"
                 className="quiet-button settings-signout"

@@ -64,7 +64,7 @@ The [first coding task guide](docs/preview/FIRST-CODING-TASK.md) has the full wa
 ## Your data and privacy
 
 - **It stays on your computer.** Your conversations, files and settings live on your machine. Only your requests, and the context a task needs, go to the AI provider you chose. If you use Abralo from your phone or with friends, messages pass through our end-to-end encrypted relay, which can't read them.
-- **No tracking.** Abralo sends us no usage data or analytics.
+- **No tracking.** Abralo sends us no usage data or analytics. The one exception is yours to make: if you choose to write to Chris from **Talk to the founder**, Abralo sends your email and your note to abralo.com, and nothing else. Chris uses it only to reply to you; email chris@abralo.com any time to have it deleted.
 - **Your passwords and keys stay yours.** You sign in to AI providers in their own windows, and keys go into a locked vault, never into chat.
 - **You decide.** Employees can only do what you allow them to do. Start new ones in **Ask** mode.
 
