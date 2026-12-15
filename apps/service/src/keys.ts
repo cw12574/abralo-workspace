@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { ensureDirectory } from '../../../packages/host/src/index.js';
 import { ApiError, now, uid, type Store } from './store.js';
 import { Vault } from './vault.js';
-import { createAuthority, issueServerCertificate, type Issued } from './x509.js';
+import { authorityWorks, createAuthority, issueServerCertificate, type Issued } from './x509.js';
 import type { Supervisor } from './supervisor.js';
 
 /**
@@ -70,7 +70,9 @@ export class Keys {
       this.vault = await Vault.open(this.store.dir);
       this.secrets = { values: {}, ...this.vault.get('api-keys') };
       let changed = false;
-      if (!this.secrets.ca) {
+      // Only this computer's own agents trust this authority, through the files written below, so a
+      // broken one can be replaced on its own. The saved keys beside it are untouched.
+      if (!this.secrets.ca || !authorityWorks(this.secrets.ca)) {
         this.secrets.ca = createAuthority();
         changed = true;
       }

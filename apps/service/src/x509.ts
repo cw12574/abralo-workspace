@@ -79,8 +79,10 @@ function certificate(opts: {
         extension('2.5.29.14', octet(keyId(spki))),
         extension('2.5.29.35', seq(tlv(0x80, keyId(opts.issuerSpki)))),
       ];
+  // Positive, and never starting with a zero byte: DER allows no padding, so a certificate
+  // whose serial began 00 and then a byte under 80 could not be read by anything.
   const serial = randomBytes(16);
-  serial[0] &= 0x7f;
+  serial[0] = (serial[0] & 0x7f) | 0x40;
   const tbs = seq(
     explicit(0, integer(Buffer.from([2]))),
     integer(serial),
@@ -103,6 +105,18 @@ export function createAuthority(commonName = 'Abralo key proxy'): Issued {
   const spki = publicKey.export({ type: 'spki', format: 'der' }) as Buffer;
   const der = certificate({ subject: commonName, issuer: commonName, publicKey, signer: privateKey, issuerSpki: spki, days: 3650, ca: true });
   return { certPem: pem('CERTIFICATE', der), keyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }) as string };
+}
+
+/**
+ * Whether a saved authority can be read and matches its key. Until 1.1.1, about 1 in 256
+ * was made with an invalid serial number, and no tool could use it.
+ */
+export function authorityWorks(authority: Issued) {
+  try {
+    return new X509Certificate(authority.certPem).checkPrivateKey(createPrivateKey(authority.keyPem));
+  } catch {
+    return false;
+  }
 }
 
 export function issueServerCertificate(authority: Issued, host: string, issuerName = 'Abralo key proxy'): Issued {
