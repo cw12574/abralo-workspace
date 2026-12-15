@@ -63,6 +63,10 @@ const shutdown = async (): Promise<void> => {
 };
 const { app, supervisor } = await createApp(store, {
   providerUpdates: true,
+  onHandover: () => {
+    mark('a newer Abralo asked this one to make way; stopping');
+    void shutdown();
+  },
   maintenance: process.env.WORKSPACE_INSTALL_ROOT ? {
     root: process.cwd(), installRoot: process.env.WORKSPACE_INSTALL_ROOT, shutdown, isReady: () => listening,
   } : undefined,

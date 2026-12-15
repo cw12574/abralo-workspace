@@ -37,6 +37,7 @@ const PAIRING_MINUTES = 10;
 /** Routes a phone can never reach: other ways in, and adding more phones. */
 const REMOTE_BLOCKED = new Set([
   'POST /api/bootstrap',
+  'POST /api/handover',
   'POST /api/local-session',
   'POST /api/login',
   'POST /api/invite/accept',

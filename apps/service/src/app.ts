@@ -62,7 +62,7 @@ import type { GitHubRepos } from './github-repos.js';
 import { APP_VERSION } from './version.js';
 export async function createApp(
   store: Store,
-  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig; friends?: FriendsOptions; keys?: KeysOptions; phones?: Partial<PhonesOptions>; github?: GitHubRepos } = {},
+  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig; friends?: FriendsOptions; keys?: KeysOptions; phones?: Partial<PhonesOptions>; github?: GitHubRepos; onHandover?: () => void } = {},
 ) {
   const app = Fastify({ logger: false, bodyLimit: 200000, trustProxy: false });
   const canonicalDataDirectory = realpathSync(store.dir);
@@ -172,6 +172,7 @@ export async function createApp(
       req.url.startsWith('/api/') &&
       ![
         '/api/health',
+        '/api/handover',
         '/api/bootstrap',
         '/api/local-session',
         '/api/login',
@@ -471,6 +472,15 @@ if ($selected) { [Console]::WriteLine($selected) }
     maintenanceJob: process.env.WORKSPACE_MAINTENANCE_JOB || null,
     setup: !store.one('SELECT id FROM humans LIMIT 1'),
   }));
+  // A newer Abralo installed on this computer asks the running one to make way for it.
+  // Only something that can read this workspace's own key file can ask.
+  app.post('/api/handover', async (req) => {
+    const { key } = z.object({ key: z.string().min(1).max(200) }).parse(req.body);
+    if (!options.onHandover || hash(key) !== hash(store.bootstrapToken))
+      throw new ApiError(403, 'Only Abralo on this computer can do that.');
+    setTimeout(() => options.onHandover?.(), 100).unref();
+    return { ok: true };
+  });
   app.post('/api/bootstrap', async (req, reply) => {
     const { token, name } = z
       .object({ token: z.string(), name: z.string().max(80).default('You') })
