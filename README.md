@@ -8,7 +8,7 @@
 
 Abralo is a free, open-source app that gives you a team of AI employees. Each one has a name, a job and its own conversation. They do real work on your projects, using the AI coding agents you already have: Claude Code, Codex or OpenCode.
 
-It's for founders and small teams who want AI doing real work, without losing track of what it did. Abralo runs on your own computer and signs in with your own AI account. Nothing it does outside your computer happens without your approval.
+It's for founders and small teams who want AI doing real work, without losing track of what it did. Abralo runs on your own computer and signs in with your own AI account. Changes an employee makes through a connected service, like a deploy or an email, wait for your approval.
 
 ![A conversation with an AI employee in Abralo](docs/preview/images/conversation.png)
 
@@ -19,7 +19,7 @@ It's for founders and small teams who want AI doing real work, without losing tr
 - **AI employees, not chat tabs.** Give each employee a role, from a ready-made template or your own description. Each one remembers its own conversation and work.
 - **Projects.** Point Abralo at a folder or a GitHub repository. It suggests a small team, and that team shares the project's files and notes.
 - **Your own AI account.** Employees run on Claude Code, Codex or OpenCode, signed in with your account. You can mix them, one engine per employee.
-- **Approval before anything leaves your computer.** Employees can use services like Stripe, Railway and Gmail. A deploy, an email or a payment waits for you to say yes, and is never repeated by accident. Agents never see your API keys.
+- **Approval for changes in connected services.** Employees can use services like Stripe, Railway and Gmail. A deploy, an email or a payment waits for you to say yes, and is never repeated by accident. Agents never see your API keys.
 - **Keeps working while you're away.** Run tasks on a schedule, watch web pages for changes, and check in from your phone. Work continues as long as your computer is on.
 - **Safe with your code.** In a Git project, each task works on its own copy of your code (a "worktree"), so your uncommitted changes are never touched. In a plain folder that isn't a Git project, the employee edits your files directly.
 
