@@ -1,3 +1,10 @@
+# Abralo 1.1.2
+
+## Fixed
+- **Saved API keys work on every install.** On about 1 in 256 installs that had saved a key, Abralo made a security certificate that tools couldn't read. An agent's tool would time out when it used the key, and Abralo itself could stop. Abralo now always makes valid certificates, and replaces a faulty one by itself the first time saved keys are used after you update. Your saved keys are kept, and there is nothing you need to do.
+- **The Organization screen recovers by itself.** If it couldn't load the first time, it could stay blank for up to a minute. It now tries again straight away.
+- **Step numbers on the organization map** no longer cover each other, or people's and employees' names, when you follow one piece of work.
+
 # Abralo 1.1.1
 
 ## New
