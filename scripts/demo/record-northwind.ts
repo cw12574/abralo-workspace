@@ -28,6 +28,10 @@ for (const d of [clips, gallery]) mkdirSync(d, { recursive: true });
 const staticRoot = resolve('dist/web');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const errors: string[] = [];
+/** Requests the app could not complete, kept to explain a failed recording. */
+const failedRequests: string[] = [];
+/** Opening the app fresh can be slow on a busy computer; nothing is being filmed yet. */
+const LOAD_MS = 20000;
 
 /** A visible pointer (arrow on a laptop, a touch dot on a phone) that follows the real mouse. */
 function pointer(touch: boolean) {
@@ -69,8 +73,12 @@ async function open(browser: Browser, s: any, opts: { width: number; height: num
   if (opts.view) await context.addInitScript((v) => localStorage.setItem('active-view', v), opts.view);
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
+  page.on('requestfailed', (r) => failedRequests.push(`${r.url().replace(s.address, '')} ${r.failure()?.errorText}`));
+  page.on('response', (r) => {
+    if (r.status() >= 400) failedRequests.push(`${r.url().replace(s.address, '')} ${r.status()}`);
+  });
   await page.goto(s.address);
-  if (opts.view === 'organization') await expect(page.locator('.org-map')).toBeVisible();
+  if (opts.view === 'organization') await expect(page.locator('.org-map')).toBeVisible({ timeout: LOAD_MS });
   await sleep(1200);
   const shot: Shot = { page, touch: !!opts.touch, mouse: { x: opts.width * 0.62, y: opts.height * 0.55 } };
   if (!opts.touch && !opts.still) await page.mouse.move(shot.mouse.x, shot.mouse.y);
@@ -379,6 +387,13 @@ try {
     ].join('\n'),
   );
   console.log(JSON.stringify({ status: 'done', out, zone }));
+} catch (error) {
+  // Keep what was on screen, so a failure that does not repeat can still be explained.
+  const pages = browser.contexts().flatMap((c) => c.pages());
+  for (const [i, page] of pages.entries())
+    await page.screenshot({ path: join(out, `failed-${i + 1}.png`), timeout: 5000 }).catch(() => {});
+  console.error(JSON.stringify({ status: 'failed', screens: pages.length, out, pageErrors: errors, failedRequests: failedRequests.slice(-20) }));
+  throw error;
 } finally {
   await browser.close();
 }
