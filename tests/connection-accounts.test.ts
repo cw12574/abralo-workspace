@@ -206,7 +206,7 @@ describe('several accounts on one service', () => {
     const token = (await f.broker.storage()).get(second.requestId).tokens.access_token;
     const removed = await f.app.inject({ method: 'DELETE', url: `/api/connections/${second.requestId}` });
     expect(removed.json()).toMatchObject({ ok: true, revoked: 'revoked' });
-    expect(removed.json().message).toContain('cancelled Abralo');
+    expect(removed.json().message).toContain('canceled Abralo');
     expect(f.service.revoked).toEqual([token]);
     expect(f.broker.request(f.run(), 'acme-mail', 'read')).toMatchObject({ connectionId: first.requestId });
   });

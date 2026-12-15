@@ -4,7 +4,7 @@ import { ApiError, Store, now } from './store.js';
 // the conversation continues from that message with the new wording, while the
 // earlier version and everything that followed it stay saved as a version the
 // author can switch back to. Agents act in the real world, so anything an earlier
-// version already did is summarised for the author and the agent before resending.
+// version already did is summarized for the author and the agent before resending.
 
 const activeRunStates = [
   'accepted',
@@ -90,7 +90,7 @@ export class MessageBranches {
     );
   }
 
-  private summarise(row: any, later: any[], runs: any[]): ResendPreview {
+  private summarize(row: any, later: any[], runs: any[]): ResendPreview {
     const s = this.store;
     const done: string[] = [];
     const pending: string[] = [];
@@ -139,7 +139,7 @@ export class MessageBranches {
   preview(id: string, userId: string): ResendPreview {
     const row = this.own(id, userId);
     const later = this.later(row);
-    return this.summarise(row, later, this.affectedRuns(row, later));
+    return this.summarize(row, later, this.affectedRuns(row, later));
   }
 
   /** Recomputes which messages are out of view from each message's version tag. */
@@ -213,7 +213,7 @@ export class MessageBranches {
     }
     const later = this.later(row);
     const runs = this.affectedRuns(row, later);
-    const summary = this.summarise(row, later, runs);
+    const summary = this.summarize(row, later, runs);
     const runIds = runs.map((r) => r.id);
     const laterIds = later.map((m) => m.id);
     const from = row.version || 1;

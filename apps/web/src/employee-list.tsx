@@ -106,7 +106,7 @@ export function EmployeeList({
         setAnnouncement(`${people.get(g.id)?.name} moved to ${g.zone.dataset.projectName}.`);
         onMoveTo(g.id, g.zone.dataset.projectDrop || null);
       } else if (commit) save(g.id, g.to);
-      else setAnnouncement('Move cancelled. Employee order unchanged.');
+      else setAnnouncement('Move canceled. Employee order unchanged.');
     }
   }
 

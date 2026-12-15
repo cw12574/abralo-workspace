@@ -16,7 +16,7 @@ export async function api(path: string, body?: any, method?: string, signal?: Ab
       signal: requestSignal,
     });
   } catch (error) {
-    // The caller cancelled: let it see its own abort. Never retry here; a sign-in may not be repeatable.
+    // The caller canceled: let it see its own abort. Never retry here; a sign-in may not be repeatable.
     if (signal?.aborted) throw error;
     throw Object.assign(
       new Error(
