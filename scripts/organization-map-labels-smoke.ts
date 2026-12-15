@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, uid } from '../apps/service/src/store.js';
 import { createApp } from '../apps/service/src/app.js';
+import { recordHandoff, recordReturn } from '../apps/service/src/handoffs.js';
 
 // The "waiting 2 h" labels on the organization map never sit on a person, their name,
 // their count or an agent's name: at 1270x760 (the Product Hunt gallery size, where they
 // used to cover "Chris · you"), at common laptop and desktop sizes, and on a phone, in
-// both the Everyone and Teams views. Measures what the browser actually drew.
+// both the Everyone and Teams views. Following one piece of work, its step numbers keep
+// clear of each other too, even between neighbors in a team. Measures what the browser actually drew.
 process.env.WORKSPACE_HOST = 'fixture';
 delete process.env.WORKSPACE_MAINTENANCE_JOB;
 const out = process.env.ORGANIZATION_EVIDENCE || 'evidence/organization-map-labels';
@@ -68,12 +70,44 @@ waiting(E.rel, 'Deploy the website', 62);
 waiting(E.inbox, 'Send three replies', 130);
 waiting(E.bill, 'Refund the double charge', 9);
 
+// Finished work to follow: Marketing briefs Web Engineer, who briefs Designer, the next row
+// down, and both send their results back. Steps 4 and 5 share that short line.
+function run(e: any, messageId: string, reply: string, from: number, to: number) {
+  const id = uid();
+  const r = store.addMessage(e.dmId, e.id, e.name, 'agent', reply, null, [], id);
+  store.run('UPDATE messages SET created_at=? WHERE id=?', ago(to), r.id);
+  store.run(
+    'INSERT INTO runs(id,conversation_id,thread_id,user_id,employee_id,message_id,response_id,state,created_at,updated_at,context_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    id, e.dmId, null, owner.id, e.id, messageId, r.id, 'completed', ago(from), ago(to), 'k',
+  );
+  return id;
+}
+function hand(from: any, parent: string, to: any, task: string, start: number, end: number) {
+  const brief = store.addMessage(to.dmId, from.id, from.name, 'agent', `@${to.name} — ${task}`);
+  store.run('UPDATE messages SET created_at=? WHERE id=?', ago(start), brief.id);
+  recordHandoff(store, {
+    id: brief.id, userId: owner.id, parentRunId: parent, fromId: from.id, toId: to.id,
+    conversationId: to.dmId, task, purpose: 'execute', createdAt: ago(start),
+  });
+  const id = run(to, brief.id, 'Done.', start, end);
+  const back = store.addMessage(from.dmId, to.id, to.name, 'agent', 'Done.');
+  store.run('UPDATE messages SET created_at=? WHERE id=?', ago(end), back.id);
+  recordReturn(store, brief.id, back.id, ago(end));
+  return id;
+}
+const asked = store.addMessage(E.mkt.dmId, owner.id, 'Sam', 'human', 'We need a launch page');
+store.run('UPDATE messages SET created_at=? WHERE id=?', ago(50), asked.id);
+const launch = run(E.mkt, asked.id, 'Web Engineer is on it.', 50, 46);
+const built = hand(E.mkt, launch, E.eng, 'Build the launch page', 48, 30);
+hand(E.eng, built, E.des, 'Design the hero image', 44, 36);
+
 const address = await app.listen({ host: '127.0.0.1', port: 0 });
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const errors: string[] = [];
+const followed: string[] = [];
 
 /** Every pair of a label and something it must not cover, that overlaps on screen. */
-async function collisions(page: Page): Promise<{ found: string[]; pills: number }> {
+async function collisions(page: Page): Promise<{ found: string[]; pills: number; steps: number }> {
   // Passed as text: tsx would otherwise add helpers the page does not have.
   return page.evaluate(`(() => {
     const pills = [...document.querySelectorAll('.org-map .map-pill rect')];
@@ -81,14 +115,29 @@ async function collisions(page: Page): Promise<{ found: string[]; pills: number 
       '.org-map .map-person circle, .org-map .map-person-name, .org-map .map-badge rect, ' +
       '.org-map .map-agent-name, .org-map .map-card-name, .org-map .map-card-count, .org-map .map-people-label, .org-map .map-card')];
     const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-    const label = (el) => ((el.closest('g') || el).textContent || el.tagName).trim().slice(0, 40);
+    const label = (el) => (el.textContent || el.closest('g').textContent || el.tagName).trim().slice(0, 40);
     const found = [];
     pills.forEach((p, i) => {
       const a = p.getBoundingClientRect();
       for (const o of others) if (hit(a, o.getBoundingClientRect())) found.push('"' + label(p) + '" covers "' + label(o) + '"');
       for (const q of pills.slice(i + 1)) if (hit(a, q.getBoundingClientRect())) found.push('"' + label(p) + '" covers "' + label(q) + '"');
     });
-    return { found, pills: pills.length };
+    // Numbers are circles: measured by their centers. They may cross a card's edge, as their
+    // lines do, but in the Teams view a card is all words and faces.
+    const steps = [...document.querySelectorAll('.org-map .map-step circle, .org-map .map-story circle')];
+    const folded = document.querySelector('.org-map .map-card.is-folded');
+    const words = others.filter((o) => folded || !o.matches('.map-card'))
+      .concat(pills, [...document.querySelectorAll('.org-map .map-agent svg')]);
+    steps.forEach((s, i) => {
+      const a = s.getBoundingClientRect();
+      for (const o of words) if (hit(a, o.getBoundingClientRect())) found.push('step ' + label(s) + ' covers "' + label(o) + '"');
+      steps.slice(i + 1).forEach((q) => {
+        const b = q.getBoundingClientRect();
+        const far = Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2);
+        if (far < (a.width + b.width) / 2) found.push('step ' + label(s) + ' covers step ' + label(q));
+      });
+    });
+    return { found, pills: pills.length, steps: steps.length };
   })()`);
 }
 
@@ -124,8 +173,25 @@ try {
         await page.screenshot({ path: `${out}/map-labels-${width}-${view.toLowerCase()}.png` });
       }
     }
+    // The same for the numbers along one piece of work.
+    const handoffs = page.locator('section', { has: page.getByRole('heading', { name: 'Handoffs' }) });
+    for (const view of phone ? ['Teams'] : ['Everyone', 'Teams']) {
+      // Choosing Teams steps back out of the work, so the view comes first.
+      if (!phone) await page.getByRole('button', { name: view, exact: true }).click();
+      await handoffs.locator('li', { hasText: 'Build the launch page' }).first().click();
+      await expect(page.locator('.org-detail')).toContainText('Following one piece of work');
+      await page.waitForTimeout(400);
+      const { found, steps } = await collisions(page);
+      // Folded, the two steps inside the Website team have no line to sit on.
+      const expected = view === 'Everyone' ? 6 : 4;
+      if (steps !== expected) throw new Error(`${width}x${height} ${view}: expected ${expected} step numbers, saw ${steps}`);
+      if (found.length) followed.push(`${width}x${height} ${view}: ${found.join('; ')}`);
+      await page.locator('.org-map').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${out}/map-steps-${width}-${view.toLowerCase()}.png` });
+    }
     await page.close();
   }
+  if (followed.length) throw new Error('Following one piece of work:\n' + followed.join('\n'));
   if (errors.length) throw new Error('Page errors: ' + errors.join('; '));
   console.log(JSON.stringify({ status: 'passed', evidence: out }));
 } finally {

@@ -458,10 +458,10 @@
 .map-story.is-wait path {
   stroke-dasharray: 4 4;
 }
-.map-story circle {
+.map-step circle {
   fill: var(--ink);
 }
-.map-story text {
+.map-step text {
   fill: var(--paper) !important;
   font-size: 10.5px;
   font-weight: 600;
