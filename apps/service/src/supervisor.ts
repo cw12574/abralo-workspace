@@ -1140,7 +1140,7 @@ export class Supervisor {
         allow: false,
         reason: 'This delegated task is limited to review or research.',
       });
-    if (this.active.get(runId)?.signal.aborted) return Promise.reject(new Error('Run cancelled'));
+    if (this.active.get(runId)?.signal.aborted) return Promise.reject(new Error('Run canceled'));
     const id = uid();
     this.store.run(
       'INSERT INTO decisions(id,run_id,user_id,state,data) VALUES(?,?,?,?,?)',

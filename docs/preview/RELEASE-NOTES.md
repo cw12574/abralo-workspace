@@ -1,3 +1,21 @@
+# Abralo 1.1.0
+
+## New
+- **Organization.** A new page at the top of the sidebar shows your whole organization in one place: what is waiting on you, what finished while you were away, work handed between employees, and what each team is doing now.
+- **A live map of how work moves.** Project teams sit down each side, people in the middle, and work flies between them as it happens. Captions say in words what just happened, waiting shows as a dashed line to the person needed, and the more two have worked together today, the darker the line between them.
+- **Follow one piece of work** across every hand-off, from a caption, the map, a hand-off row, or the "Show on map" chip on any brief or result in a conversation.
+- **Catch up** replays everything since your last visit in about ten seconds, then sums it up. **Everyone / Teams** folds each team into one card for large organizations.
+- **Project pages** show a small map of their own team with its latest captions.
+- **Hand work to anyone.** Employees in a project can now hand work to any employee by default, not only their own project's.
+- **Try a real coding task.** A new [first coding task guide](FIRST-CODING-TASK.md) takes you from install to a first reviewed change, and a short feedback form tells us how it went.
+
+## Updated
+- Bundled agent tools: Claude Agent SDK 0.3.346, Codex 0.177.4 and OpenCode 1.19.6.
+- Visible text now uses American spelling throughout.
+
+## Fixed
+- Abralo shuts down promptly. Connections left open by an agent, or still answering when shutdown starts, no longer keep it waiting for over a minute.
+
 # Abralo 1.0.3
 
 ## New
@@ -52,7 +70,7 @@ The first full release of Abralo: an open-source workspace where you and a team 
 
 ## What's in 1.0
 
-- **Your AI team.** Employees with names, roles and their own conversations, organised by a Chief of Staff who hands out work.
+- **Your AI team.** Employees with names, roles and their own conversations, organized by a Chief of Staff who hands out work.
 - **Lasting goals.** Each goal has a lead, a success check and a next step. Work continues across sessions, and a goal only closes after an independent review against its success check.
 - **Morning briefing.** Talk or type with your Chief of Staff to review what moved and agree the day's goals.
 - **Clearer conversations.** Agent steps sit quietly under the text, with plain labels such as "Edited connections.ts" or "Ran the test suite".
@@ -76,7 +94,7 @@ The first full release of Abralo: an open-source workspace where you and a team 
 
 ## Known limitations
 
-- **Unsigned builds.** Windows asks you to confirm the installer script and macOS needs the download quarantine removed; see [Getting started](START-HERE.md). Code signing and notarisation are planned.
+- **Unsigned builds.** Windows asks you to confirm the installer script and macOS needs the download quarantine removed; see [Getting started](START-HERE.md). Code signing and notarization are planned.
 - **Secrets on macOS and Linux** are encrypted with a key stored in your user-only data folder. Windows protects that key with your Windows account (DPAPI). System keychain support on macOS and Linux is planned.
 - **Backups** are local; keep your own off-device copy (see [data durability](DATA-DURABILITY.md)).
 - **Upgrading from 0.2.0 or earlier:** install 1.0 over it; your workspace data is kept. Shortcuts are renamed from "Agent Workspace" to "Abralo".

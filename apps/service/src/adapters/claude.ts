@@ -397,7 +397,7 @@ export class ClaudeAdapter implements Adapter {
           // Questions belong in the conversation, not a separate form: ask in the reply.
           disallowedTools: ['AskUserQuestion'],
           canUseTool: async (toolName, args) => {
-            if (input.signal.aborted) return { behavior: 'deny', message: 'The run was cancelled' };
+            if (input.signal.aborted) return { behavior: 'deny', message: 'The run was canceled' };
             if (
               input.tools?.workspace &&
               ['workspace_browser', 'workspace_desktop'].some((name) => toolName === 'mcp__workspace__' + name)

@@ -29,7 +29,7 @@ The builds are not yet code-signed, so your system will ask you to confirm befor
 ### macOS
 
 1. Double-click the archive to extract it, then open Terminal in the extracted folder.
-2. Because the build is not yet notarised by Apple, remove the download quarantine from this folder only, then install:
+2. Because the build is not yet notarized by Apple, remove the download quarantine from this folder only, then install:
 
    ```sh
    xattr -dr com.apple.quarantine .

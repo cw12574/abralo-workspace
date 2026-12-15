@@ -76,5 +76,5 @@ export const suggestedRoles: Record<ProjectKind, { id: string; on: boolean }[]> 
   ],
 };
 
-/** Eight project colours, each readable on both themes' sidebars. */
+/** Eight project colors, each readable on both themes' sidebars. */
 export const PROJECT_COLOURS = 8;

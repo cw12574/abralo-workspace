@@ -1,8 +1,8 @@
 /* Projects: sidebar groups, the project page and the two-step "New project" dialog.
-   Spacing uses the shared tokens; colours stay on theme tokens except the eight
-   project colours, which each have a light and a dark value. */
+   Spacing uses the shared tokens; colors stay on theme tokens except the eight
+   project colors, which each have a light and a dark value. */
 
-/* A project's mark is a line drawing in the colour of its text (see project-glyphs.tsx):
+/* A project's mark is a line drawing in the color of its text (see project-glyphs.tsx):
    muted at rest, the accent when selected. No extra palette. */
 .glyph {
   display: block;
@@ -101,7 +101,7 @@
 .project-nav-item:hover .project-summary {
   visibility: hidden;
 }
-/* Members sit under the project's name, on a thin line from its colour block. */
+/* Members sit under the project's name, on a thin line from its color block. */
 .project-members {
   position: relative;
 }
