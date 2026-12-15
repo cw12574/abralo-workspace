@@ -1,3 +1,13 @@
+# Abralo 1.1.1
+
+## New
+- **Invite a teammate.** Choose **+ Invite a teammate** in the sidebar, type their name and send them the link. They open it in any browser, with nothing to install and no account to make. They can message you and work with the employees you share, in their own private conversations. Approvals still come to you, and you can remove a teammate or one of their devices at any time. Your computer needs to be on and running Abralo for them to connect.
+- **Talk to the founder.** After an employee's first reply, a small card lets you write to Chris, who built Abralo. It's optional: nothing is sent unless you press Send, and then only your email and your note. Close the card and it won't come back; you can still write from Settings → General.
+
+## Fixed
+- **Waiting labels on the organization map** no longer cover people's names, team cards or each other on smaller windows and phones.
+- **Installing an update while Abralo is running now works.** Before, the new version quietly refused to start because the old one was still running in the background, so opening Abralo did nothing and the browser kept showing the old version. Installing now switches the running Abralo to the new version straight away, keeping your workspace and sign-in. Any task running at that moment is marked interrupted, as after a restart.
+
 # Abralo 1.1.0
 
 ## New

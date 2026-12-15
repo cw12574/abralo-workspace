@@ -1,6 +1,7 @@
 import { ProviderUpdates } from './provider-updates.js';
 import { Friends, type FriendsOptions } from './friends.js';
 import { Phones, remoteBlocked, type PhonesOptions } from './phones.js';
+import { FounderContact } from './founder-contact.js';
 import { KeepAwake } from './keep-awake.js';
 import { Keys, type KeysOptions } from './keys.js';
 import {
@@ -62,7 +63,7 @@ import type { GitHubRepos } from './github-repos.js';
 import { APP_VERSION } from './version.js';
 export async function createApp(
   store: Store,
-  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig; friends?: FriendsOptions; keys?: KeysOptions; phones?: Partial<PhonesOptions>; github?: GitHubRepos } = {},
+  options: { providerUpdates?: boolean; supervisor?: Supervisor; staticRoot?: string; maintenance?: MaintenanceConfig; friends?: FriendsOptions; keys?: KeysOptions; phones?: Partial<PhonesOptions>; github?: GitHubRepos; onHandover?: () => void; founderContact?: { url?: string; fetch?: typeof fetch } } = {},
 ) {
   const app = Fastify({ logger: false, bodyLimit: 200000, trustProxy: false });
   const canonicalDataDirectory = realpathSync(store.dir);
@@ -93,6 +94,9 @@ export async function createApp(
     const { type, employeeId, target } = data.detail;
     if (!store.canUseEmployee(decision.user_id, employeeId))
       throw new ApiError(403, 'Employee access is no longer available.');
+    // Grants last for everyone who uses this agent, so only its owner may give them.
+    if (store.employee(employeeId)?.ownerId !== decision.user_id)
+      throw new ApiError(403, "Only the agent's owner can give it access to folders and repositories.");
     const chosen = target || (type === 'directory' ? resolution.path : resolution.repo);
     const grant =
       type === 'directory'
@@ -162,16 +166,20 @@ export async function createApp(
     let user: any;
     if (req.headers['x-abralo-remote'] !== undefined) {
       const phone = phones.remote(req.headers);
-      if (!phone) throw new ApiError(401, 'This phone is no longer connected to Abralo.');
-      if (remoteBlocked(req.method, req.url)) throw new ApiError(403, 'Not available from a phone.');
+      if (!phone) throw new ApiError(401, 'This device is no longer connected to Abralo.');
+      if (remoteBlocked(req.method, req.url))
+        throw new ApiError(403, 'Not available here. Use Abralo on the computer it runs on.');
       user = store.user(phone.user_id);
       (req as any).phone = phone.id;
     } else user = store.session(req.cookies.workspace || '');
+    // A removed teammate keeps their name on what they wrote, and nothing else.
+    if (user?.role === 'removed') user = null;
     (req as any).user = user || null;
     if (
       req.url.startsWith('/api/') &&
       ![
         '/api/health',
+        '/api/handover',
         '/api/bootstrap',
         '/api/local-session',
         '/api/login',
@@ -471,6 +479,15 @@ if ($selected) { [Console]::WriteLine($selected) }
     maintenanceJob: process.env.WORKSPACE_MAINTENANCE_JOB || null,
     setup: !store.one('SELECT id FROM humans LIMIT 1'),
   }));
+  // A newer Abralo installed on this computer asks the running one to make way for it.
+  // Only something that can read this workspace's own key file can ask.
+  app.post('/api/handover', async (req) => {
+    const { key } = z.object({ key: z.string().min(1).max(200) }).parse(req.body);
+    if (!options.onHandover || hash(key) !== hash(store.bootstrapToken))
+      throw new ApiError(403, 'Only Abralo on this computer can do that.');
+    setTimeout(() => options.onHandover?.(), 100).unref();
+    return { ok: true };
+  });
   app.post('/api/bootstrap', async (req, reply) => {
     const { token, name } = z
       .object({ token: z.string(), name: z.string().max(80).default('You') })
@@ -586,7 +603,19 @@ if ($selected) { [Console]::WriteLine($selected) }
           (employee) => employee.id === conversation.employeeId && employee.deactivatedAt,
         ),
       })),
-      humans: store.all('SELECT id,name,role FROM humans'),
+      humans: store
+        .all("SELECT id,name,role,password IS NULL AS remoteOnly FROM humans WHERE role<>'removed'")
+        .map(({ remoteOnly, ...h }: any) =>
+          u.role !== 'owner' || h.role !== 'member'
+            ? h
+            : {
+                ...h,
+                // Whether a teammate has joined from their own browser yet, and from what.
+                ...(remoteOnly ? teammateState(h.id) : {}),
+                // Their conversations with your agents, which you can open to approve.
+                conversations: teammateConversations(u.id, h.id),
+              },
+        ),
       friends: u.role === 'owner' ? friends.list() : [],
       cursor: store.replay.head(),
       capabilities: { remoteConfigured: !!process.env.WORKSPACE_PUBLIC_URL, version: APP_VERSION },
@@ -1028,7 +1057,8 @@ if ($selected) { [Console]::WriteLine($selected) }
   app.post('/api/humans/:id/conversation', async (req) => {
     const other = store.user((req.params as any).id),
       me = user(req);
-    if (!other || other.id === me.id) throw new ApiError(400, 'Choose another human.');
+    if (!other || other.id === me.id || other.role === 'removed')
+      throw new ApiError(400, 'Choose another human.');
     const prior = store.one(
       "SELECT c.id FROM conversations c JOIN members a ON a.conversation_id=c.id JOIN members b ON b.conversation_id=c.id WHERE c.kind='human_dm' AND a.user_id=? AND b.user_id=?",
       me.id,
@@ -1069,8 +1099,13 @@ if ($selected) { [Console]::WriteLine($selected) }
         .map((g) => g.user_id);
       store.run('DELETE FROM employee_grants WHERE employee_id=?', e.id);
       for (const id of users) {
-        if (!store.user(id)) throw new ApiError(400, 'Unknown human');
+        if (!store.user(id) || store.user(id).role === 'removed') throw new ApiError(400, 'Unknown human');
         store.run('INSERT OR IGNORE INTO employee_grants VALUES(?,?)', e.id, id);
+        // A teammate's conversation with your agent includes you, to approve what it does.
+        if (store.user(id).role === 'member') {
+          shareWithTeammate(e, id);
+          continue;
+        }
         if (
           !store.one(
             'SELECT c.id FROM conversations c JOIN members m ON m.conversation_id=c.id WHERE c.employee_id=? AND m.user_id=?',
@@ -1083,7 +1118,7 @@ if ($selected) { [Console]::WriteLine($selected) }
           store.run('INSERT INTO members(conversation_id,user_id) VALUES(?,?)', dm, id);
         }
       }
-      for (const id of new Set([...previous, ...users]))
+      for (const id of new Set([...previous, ...users, e.ownerId]))
         store.emit('workspace.changed', null, {}, id);
     })();
     for (const run of store.all('SELECT id,user_id FROM runs WHERE employee_id=?', e.id)) {
@@ -1157,6 +1192,121 @@ if ($selected) { [Console]::WriteLine($selected) }
     setSession(reply, id);
     return store.user(id);
   });
+  // Teammates: people who join this workspace from their own computer's browser,
+  // through the same end-to-end encrypted tunnel as a phone (phones.ts).
+  const TEAMMATE_LINK_DAYS = 7;
+  const teammateState = (id: string) => {
+    const d = phones.devicesOf(id);
+    return {
+      joined: d.joined,
+      online: d.online,
+      lastSeenAt: d.lastSeenAt,
+      linkExpiresAt: d.linkExpiresAt,
+      linkUsedAt: d.linkUsedAt,
+      devices: d.devices,
+    };
+  };
+  const teammateConversations = (ownerId: string, personId: string) =>
+    store
+      .all(
+        `SELECT c.id,c.employee_id FROM conversations c
+         JOIN members a ON a.conversation_id=c.id AND a.user_id=?
+         JOIN members b ON b.conversation_id=c.id AND b.user_id=?
+         JOIN employees e ON e.id=c.employee_id AND e.owner_id=?
+         WHERE c.kind='dm' ORDER BY c.created_at`,
+        personId,
+        ownerId,
+        ownerId,
+      )
+      .map((c: any) => ({ id: c.id, agentId: c.employee_id, agentName: store.employee(c.employee_id)?.name || 'Agent' }));
+  /** A teammate's conversation with one of your agents; you're in it, to approve what it does. */
+  const shareWithTeammate = (agent: { id: string; name: string; ownerId: string }, personId: string) => {
+    let dm = store.one(
+      "SELECT c.id FROM conversations c JOIN members m ON m.conversation_id=c.id WHERE c.kind='dm' AND c.employee_id=? AND m.user_id=?",
+      agent.id,
+      personId,
+    )?.id;
+    if (!dm) {
+      dm = uid();
+      store.run('INSERT INTO conversations VALUES(?,?,?,?,?)', dm, agent.name, 'dm', agent.id, now());
+      store.run('INSERT INTO members(conversation_id,user_id) VALUES(?,?)', dm, personId);
+    }
+    store.run('INSERT OR IGNORE INTO members(conversation_id,user_id) VALUES(?,?)', dm, agent.ownerId);
+  };
+  const teammate = (req: any) => {
+    const t = store.one(
+      "SELECT id,name,role FROM humans WHERE id=? AND role='member' AND password IS NULL",
+      (req.params as any).id,
+    );
+    if (!t) throw new ApiError(404, 'Teammate not found.');
+    return t;
+  };
+  const teammateLink = async (id: string) => {
+    const link = await phones.pair(id, '', {
+      minutes: TEAMMATE_LINK_DAYS * 24 * 60,
+      computer: store.setting('workspace.name', 'Workspace'),
+    });
+    return { url: link.url, expiresAt: link.expiresAt };
+  };
+  app.post('/api/teammates', async (req) => {
+    const me = owner(req);
+    const b = z
+      .object({ name: z.string().trim().min(1).max(80), shareAgents: z.boolean().default(false) })
+      .parse(req.body);
+    if (store.one("SELECT 1 FROM humans WHERE lower(name)=lower(?) AND role<>'removed'", b.name))
+      throw new ApiError(409, 'Someone here already has that name. Add a last name or initial.');
+    const id = uid();
+    // No password: a teammate can only come in through their own link.
+    store.run('INSERT INTO humans VALUES(?,?,?,?,?)', id, b.name, 'member', null, now());
+    let link;
+    try {
+      link = await teammateLink(id);
+    } catch (error) {
+      store.run('DELETE FROM humans WHERE id=?', id);
+      throw error;
+    }
+    if (b.shareAgents) {
+      const agents = store
+        .all('SELECT data FROM employees WHERE owner_id=?', me.id)
+        .map(({ data }: any) => JSON.parse(data))
+        .filter((e: any) => !e.deactivatedAt);
+      store.db.transaction(() => {
+        for (const e of agents) {
+          store.run('INSERT OR IGNORE INTO employee_grants VALUES(?,?)', e.id, id);
+          shareWithTeammate(e, id);
+        }
+      })();
+    }
+    for (const h of [me.id, id]) store.emit('workspace.changed', null, {}, h);
+    return { id, name: b.name, ...link };
+  });
+  app.post('/api/teammates/:id/link', async (req) => {
+    owner(req);
+    const t = teammate(req);
+    return { id: t.id, name: t.name, ...(await teammateLink(t.id)) };
+  });
+  app.delete('/api/teammates/:id/devices/:device', async (req) => {
+    const me = owner(req);
+    const t = teammate(req);
+    await phones.revoke(t.id, (req.params as any).device);
+    store.emit('workspace.changed', null, {}, me.id);
+    return { ok: true };
+  });
+  app.delete('/api/teammates/:id', async (req) => {
+    const me = owner(req);
+    const t = teammate(req);
+    await phones.forgetUser(t.id);
+    // Their name stays on anything they wrote, but they can no longer reach the workspace.
+    store.db.transaction(() => {
+      store.run('DELETE FROM sessions WHERE user_id=?', t.id);
+      store.run('DELETE FROM employee_grants WHERE user_id=?', t.id);
+      store.run("UPDATE humans SET role='removed' WHERE id=?", t.id);
+    })();
+    for (const run of store.all('SELECT id FROM runs WHERE user_id=?', t.id))
+      if (supervisor.active.has(run.id)) supervisor.cancel(t.id, run.id);
+    store.emit('workspace.changed', null, {}, me.id);
+    return { ok: true };
+  });
   app.get('/api/conversations/:id/messages', async (req) => {
     const id = (req.params as any).id;
     store.authorize(user(req).id, id);
@@ -1178,6 +1328,8 @@ if ($selected) { [Console]::WriteLine($selected) }
         )
         .map((r: any) => ({
           ...runSummary(r),
+          // Someone else (the agent's owner) has to approve this before it continues.
+          ...store.approverOf(r),
           limit: store.setting('run.limit.' + r.id),
           autoResume: store.setting('run.autoResume.' + r.id, false),
         })),
@@ -1781,6 +1933,14 @@ if ($selected) { [Console]::WriteLine($selected) }
     }
   }, 10000);
   awakeTimer.unref();
+  // Talk to the founder: opt-in only; nothing is sent until the person presses Send.
+  const founder = new FounderContact(store, options.founderContact);
+  // Only the person who installed Abralo is offered it or can send it.
+  app.get('/api/founder-contact', async (req) =>
+    founder.status(user(req), String((req.query as any)?.conversation || '') || undefined),
+  );
+  app.post('/api/founder-contact/dismiss', async (req) => founder.dismiss(owner(req).id));
+  app.post('/api/founder-contact', async (req) => founder.send(owner(req).id, req.body));
   app.get('/api/phones', async (req) => {
     const u = owner(req);
     return {

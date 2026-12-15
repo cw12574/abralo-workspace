@@ -63,3 +63,8 @@ if($StartOnLogin){
 }
 Set-Content -LiteralPath (Join-Path $installRoot 'current.txt') -Value $target
 Write-Output "Installed: $target"
+# If an older Abralo is running, switch it to this version now; otherwise start nothing.
+try {
+  & $nodePath $launcher --background --if-running
+  if($LASTEXITCODE -ne 0){ Write-Output 'Abralo was running and could not switch to this version. Restart your computer, then open Abralo.' }
+} catch { Write-Output 'Abralo was running and could not switch to this version. Restart your computer, then open Abralo.' }

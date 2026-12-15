@@ -50,7 +50,7 @@ jobs:
       - name: Package for this runner
         run: pnpm package "release/abralo-${{ matrix.target }}"
         env:
-          ABRALO_VERSION: '1.1.0'
+          ABRALO_VERSION: '1.1.1'
       - name: Verify packaged runtime and contents
         run: node scripts/verify-package.mjs "release/abralo-${{ matrix.target }}"
       - name: Verify native providers in a clean profile without inference
@@ -61,6 +61,15 @@ jobs:
           ABRALO_TEST_WEB_ROOT: release/abralo-${{ matrix.target }}/dist/web
       - name: Exercise isolated launcher, authentication, restart, and backup
         run: node scripts/preview-lifecycle-smoke.mjs "release/abralo-${{ matrix.target }}"
+      - name: Install over the latest release while it is running
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p previous-release/package
+          gh release download --repo "${{ github.repository }}" --pattern "abralo-${{ matrix.target }}.tar.gz" --dir previous-release
+          tar -xzf "previous-release/abralo-${{ matrix.target }}.tar.gz" -C previous-release/package
+          node scripts/upgrade-smoke.mjs previous-release/package "release/abralo-${{ matrix.target }}"
       - name: Install and remove in a disposable profile
         run: node scripts/installer-acceptance-smoke.mjs "release/abralo-${{ matrix.target }}"
       - name: Archive on the native runner to preserve executable permissions

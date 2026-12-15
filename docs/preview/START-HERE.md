@@ -61,7 +61,7 @@ You land in its conversation. A ready-made employee's suggested request waits in
 - **Permissions.** Each employee has a permission mode in its settings. **Ask** requests your approval for restricted actions; start there if you're unsure.
 - **Your files.** Git projects are worked on in a separate worktree from your last commit, so uncommitted changes are never overwritten. Ordinary folders are edited directly.
 - **Stopping work.** Closing the browser tab does not stop agents. Use **Stop** in the conversation. Sleeping or shutting down the computer stops work; anything unfinished is marked interrupted when Abralo restarts, so nothing is repeated without you checking it first.
-- **Updates.** Download new Abralo releases from GitHub and install them over the old one; your workspace is kept.
+- **Updates.** Download new Abralo releases from GitHub and install them over the old one; your workspace is kept. If Abralo is running when you install, it switches to the new version straight away.
 - **Your data** lives in `%LOCALAPPDATA%\AgentWorkspace` on Windows, `~/Library/Application Support/AgentWorkspace` on macOS and `~/.local/share/AgentWorkspace` on Linux. See [recovery](RECOVERY.md) for backups.
 
 Read [access and privacy](ACCESS-AND-PRIVACY.md) for what Abralo can reach and how approvals work. Problems or ideas: [open an issue](https://github.com/cw12574/abralo-workspace/issues).
