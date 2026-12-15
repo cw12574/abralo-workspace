@@ -23,7 +23,7 @@ It's for founders and small teams who want AI doing real work, without losing tr
 - **Keeps working while you're away.** Run tasks on a schedule, watch web pages for changes, and check in from your phone. Work continues as long as your computer is on.
 - **Safe with your code.** In a Git project, each task works on its own copy of your code (a "worktree"), so your uncommitted changes are never touched. In a plain folder that isn't a Git project, the employee edits your files directly.
 
-**New on main, coming in the next release:** the **Organization** page. It's a live map of who is working on what, which employee handed work to which, and what's waiting for you. You can follow any piece of work from start to finish, or replay what happened while you were away.
+The **Organization** page is a live map of who is working on what, which employee handed work to which, and what's waiting for you. You can follow any piece of work from start to finish, or replay what happened while you were away.
 
 ![The Organization map: project teams down each side, people in the middle, and work moving between them](docs/preview/images/organization.png)
 
