@@ -288,6 +288,7 @@ describe('connection setup and recovery', () => {
   it('refreshes a rejected sign-in quietly and carries on', async () => {
     const { broker, id, employee, user, provider, s } = fixture();
     const { UnauthorizedError } = await import('@modelcontextprotocol/sdk/client/auth.js');
+    (await broker.storage()).set(id, { tokens: { access_token: 'old', token_type: 'bearer' } });
     provider.mockRejectedValueOnce(new UnauthorizedError());
     const fresh = vi.fn(async () => ({ content: [{ type: 'text', text: 'after refresh' }] }));
     vi.spyOn(broker, 'ensure').mockImplementation(async () => {

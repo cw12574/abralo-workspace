@@ -5442,6 +5442,8 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
   const [renaming, setRenaming] = useState(false);
   const server = c.data?.server;
   const [keyForm, setKeyForm] = useState(false);
+  // 'first' means the service refused because nobody has signed in yet, not that it lapsed.
+  const expiredSignIn = !!c.data?.expired && c.data.expired !== 'first';
   const needsKey =
     c.state !== 'ready' &&
     !c.data?.reuseId &&
@@ -5541,7 +5543,7 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
           ? ['idle', 'Disconnected']
           : c.data?.reuseId
             ? ['attention', 'Needs your OK']
-            : ['attention', c.data?.expired ? 'Sign-in expired' : 'Needs sign-in'];
+            : ['attention', expiredSignIn ? 'Sign-in expired' : 'Needs sign-in'];
   const pageSubtitle =
     c.state === 'ready'
       ? [
@@ -5553,7 +5555,9 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
       : c.data?.expired && c.state !== 'ready'
         ? c.data.expired === 'key'
           ? `${name} rejected its saved API key. Enter a new key${c.data.employeeName ? ` and ${c.data.employeeName} will carry on` : ''}.`
-          : `Your ${name} sign-in expired. Sign in again${c.data.employeeName ? ` and ${c.data.employeeName} will carry on` : ''}.`
+          : c.data.expired === 'first'
+            ? `Sign in to finish connecting ${name}${c.data.employeeName ? ` and ${c.data.employeeName} will carry on` : ''}.`
+            : `Your ${name} sign-in expired. Sign in again${c.data.employeeName ? ` and ${c.data.employeeName} will carry on` : ''}.`
       : c.data?.reuseId
         ? `${c.data.employeeName || 'An employee'} would like to use your ${c.data.accountLabel || name} account.`
         : choosing
@@ -5656,7 +5660,7 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
           {c.state === 'ready'
             ? 'Connected'
             : c.state === 'awaiting_authorization'
-              ? c.data?.expired
+              ? expiredSignIn
                 ? 'Sign-in expired'
                 : 'Needs sign-in'
               : choosing && c.data?.lastError
@@ -5887,7 +5891,7 @@ function ConnectionRow({ connection: c, fail, variant }: any) {
                 ? 'Try again'
                 : choosing
                   ? `Sign in to another ${serviceName} account`
-                  : c.data?.expired
+                  : expiredSignIn
                     ? `Sign in to ${name} again`
                     : `Sign in to ${name}`}
         </button>
