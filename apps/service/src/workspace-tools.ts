@@ -13,7 +13,7 @@ import type { createMaintenance } from './maintenance.js';
 import { ComputerUse } from './computer-use.js';
 import { APP_VERSION } from './version.js';
 import { delegatesToAnyone, teammates } from './projects.js';
-import { recordHandoff } from './handoffs.js';
+import { MAX_HANDOFFS_PER_REQUEST, handoffStatus, recordHandoff, rootOf } from './handoffs.js';
 export async function registerWorkspaceTools(
   app: any,
   s: Store,
@@ -481,7 +481,7 @@ export async function registerWorkspaceTools(
       server.registerTool(
         'workspace_delegate',
         {
-          description: `Send a focused task to an existing employee in their own conversation. Share only the task brief, never the private transcript. Returns immediately; a completed contribution is returned to this conversation.`,
+          description: `Send a focused task to an existing employee in their own conversation. Share only the task brief, never the private transcript. Returns immediately; a completed contribution is returned to this conversation and starts your next turn. Use workspace_handoffs to see where work you handed out stands instead of guessing.`,
           inputSchema: {
             employeeId: z.string(),
             task: z.string().min(1),
@@ -504,6 +504,12 @@ export async function registerWorkspaceTools(
             });
           if (lineage.length >= 5)
             return result({ error: 'The collaboration handoff depth limit was reached.' });
+          // However the work is passed round, one request can't set off endless hand-offs.
+          const root = rootOf(s, run.message_id);
+          if (s.one('SELECT COUNT(*) n FROM handoffs WHERE root_id=?', root).n >= MAX_HANDOFFS_PER_REQUEST)
+            return result({
+              error: `This request has already been handed on ${MAX_HANDOFFS_PER_REQUEST} times. Tell the human where things stand and ask before handing out more.`,
+            });
           const target = s.employee(employeeId);
           if (!target || !s.canUseEmployee(run.user_id, target.id))
             return result({ error: 'Employee unavailable' });
@@ -571,6 +577,16 @@ export async function registerWorkspaceTools(
             status: 'Delivered; do not claim completion until a result arrives.',
           });
         },
+      );
+    if (anyone || team.length)
+      server.registerTool(
+        'workspace_handoffs',
+        {
+          description:
+            'Where the work you handed to other employees stands: waiting to start, working, needs attention (stopped before finishing), or returned with its result. Check this before telling the human whether a result has come back.',
+          inputSchema: {},
+        },
+        async () => result({ handoffs: handoffStatus(s, employee.id, run.user_id) }),
       );
     server.registerTool(
       'workspace_remember',

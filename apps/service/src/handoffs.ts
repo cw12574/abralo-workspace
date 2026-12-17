@@ -97,6 +97,46 @@ export function recordHandoff(
   );
 }
 
+/** However work is passed round, one request can set off at most this many hand-offs. */
+export const MAX_HANDOFFS_PER_REQUEST = 24;
+
+/**
+ * Where an employee's recent hand-offs stand, read from the record and the helper's own
+ * tasks, so an agent can say what has really come back instead of guessing.
+ */
+export function handoffStatus(store: Store, fromId: string, userId: string) {
+  return store
+    .all(
+      `SELECT h.*,e.data employee FROM handoffs h JOIN employees e ON e.id=h.to_id
+       WHERE h.from_id=? AND h.user_id=? ORDER BY h.created_at DESC LIMIT 12`,
+      fromId,
+      userId,
+    )
+    .map((h) => {
+      const helper = JSON.parse(h.employee).name;
+      const base = { handoffId: h.id, employee: helper, task: plain(h.task, 160), sentAt: h.created_at };
+      if (h.result_message_id) {
+        const result = store.one('SELECT text FROM messages WHERE id=?', h.result_message_id)?.text || '';
+        return { ...base, state: 'returned', returnedAt: h.returned_at, result: result.slice(0, 4000) };
+      }
+      const latest = store.one(
+        `SELECT r.state,r.error FROM runs r JOIN messages m ON m.id=r.message_id
+         WHERE r.employee_id=? AND r.conversation_id=? AND m.created_at>=? ORDER BY r.created_at DESC LIMIT 1`,
+        h.to_id,
+        h.conversation_id,
+        h.created_at,
+      );
+      if (!latest) return { ...base, state: 'waiting to start' };
+      if (['accepted', 'dispatching', 'running', 'waiting_input', 'waiting_permission', 'provider_limited', 'cancelling'].includes(latest.state))
+        return { ...base, state: latest.state === 'provider_limited' ? 'paused at a usage limit' : 'working' };
+      return {
+        ...base,
+        state: 'needs attention',
+        detail: `${helper}'s task ended (${latest.state}${latest.error ? ': ' + plain(latest.error, 160) : ''}) without a result. Hand it on again or tell the human.`,
+      };
+    });
+}
+
 /** The result came back to whoever asked. */
 export function recordReturn(store: Store, handoffId: string, resultMessageId: string, at: string) {
   store.run(

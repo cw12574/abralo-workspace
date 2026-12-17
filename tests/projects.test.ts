@@ -103,7 +103,9 @@ it('creates a project team that shares the folder and notes', async () => {
     expect(second.status).toBe(200);
     const again = store.employee(existing.id) as any;
     expect(again.projectId).toBe(second.body.project.id);
-    expect(again.cwd).toBe('');
+    // It leaves the first project's folder for the new project's own, which every agent shares.
+    expect(second.body.project.folder).toBeTruthy();
+    expect(again.cwd).toBe(second.body.project.folder);
     expect(teammates(store, store.employee(kept.id) as any)).toEqual([]);
 
     // Removing a project keeps the agents; they go back to "Other agents".

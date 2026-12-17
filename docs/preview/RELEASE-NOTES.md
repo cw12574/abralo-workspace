@@ -1,3 +1,15 @@
+# Unreleased
+
+## New
+- **A project's team shares one folder.** A project started from scratch now gets its own folder in your Projects folder, shown before you create it, and every employee on the team works there. In a Git project the team shares one working copy on its own branch, so the Engineer can read what the Designer just wrote. Your own folder and uncommitted changes are still left alone, and invited teammates' tasks in a Git project keep a separate copy.
+- **Projects you already started from scratch** get a folder the first time you open this version, with copies of what their employees had written. The originals are kept.
+
+## Fixed
+- **Work handed to another employee comes back.** The result now returns to whoever asked even if you messaged them in the meantime, or if the helper was interrupted and you asked it to carry on. The employee then continues with the next step without being prompted. If you pressed Stop on the task that asked, the result waits in the conversation instead of starting work again.
+- **Employees can hand work back** to someone who already helped with the same request. One request can be handed on at most 24 times, and then the employee checks with you.
+- **Asking for news gets a real answer.** Employees can now look up whether handed-out work is waiting, under way, stopped or back.
+- **Signing in to services that show their tools to anyone**, such as Product Hunt, now opens the sign-in page instead of saying a sign-in had expired. A rejected API key asks for a new key.
+
 # Abralo 1.1.2
 
 ## Fixed

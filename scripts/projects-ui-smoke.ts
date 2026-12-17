@@ -132,8 +132,10 @@ try {
         await page.getByRole('menuitem', { name: 'Move to Launch posts' }).click();
         await expect(page.locator('.project-group').nth(1).getByRole('button', { name: 'Strava coach Tester' })).toBeVisible();
         const tester = store.all('SELECT data FROM employees').map((r) => JSON.parse(r.data)).find((e) => e.name === 'Strava coach Tester');
-        // The folder came from Strava coach, so it leaves with it.
-        expect(tester.cwd).toBe('');
+        // The folder came from Strava coach, so it leaves with it, and the tester takes
+        // the folder Launch posts' team shares.
+        expect(tester.cwd).toMatch(/[\\/]Projects[\\/]Launch posts$/);
+        expect(tester.folderFromProject).toBe(true);
         // A project's + adds an agent to it in one short dialog.
         await page.getByRole('button', { name: 'Add to Launch posts' }).click();
         await expect(page.getByRole('heading', { name: 'Add to Launch posts' })).toBeVisible();
@@ -146,7 +148,7 @@ try {
         await page.getByRole('button', { name: 'Hide Strava coach team' }).click();
         await expect(page.getByRole('button', { name: 'Strava coach Engineer', exact: true })).toBeHidden();
         await shoot(page, 'app-5-folded');
-        checks.push('1280x640: second project with no folder; project + adds an agent to it; agent moves between projects; folding works');
+        checks.push('1280x640: second project started from scratch gets its own folder; project + adds an agent to it; agent moves between projects; folding works');
       }
       expect(errors).toEqual([]);
     } finally {

@@ -29,16 +29,56 @@ function serial<T>(store: Store, contextKey: string, work: () => Promise<T>): Pr
   return next;
 }
 
-export function taskFolder(store: Store, employee: any, contextKey: string) {
-  const lockKey = store.dir + '\0' + contextKey;
+/**
+ * The folder a task works in. A project's agents share one working copy of its
+ * repository, so what one writes the next can read; `ownCopy` keeps a task out of it.
+ */
+export function taskFolder(store: Store, employee: any, contextKey: string, options: { ownCopy?: boolean } = {}) {
+  const team = options.ownCopy ? null : teamCopy(store, employee);
+  const key = team?.key || contextKey;
+  const lockKey = store.dir + '\0' + key;
   const existing = inFlight.get(lockKey);
   if (existing) return existing;
-  const pending = serial(store, contextKey, () => taskFolderOnce(store, employee, contextKey)).finally(() => {
+  const pending = serial(store, key, async () => {
+    // A conversation that already had a copy of its own keeps it while it holds work
+    // that isn't saved anywhere else; a clean one is tidied and joins the team's copy.
+    if (team && store.setting('worktree.' + contextKey)) {
+      const outcome = await releaseTaskFolder(store, contextKey).catch(() => 'kept' as const);
+      if (outcome === 'kept') return taskFolderOnce(store, employee, contextKey);
+    }
+    return taskFolderOnce(store, employee, key, team?.branch);
+  }).finally(() => {
     if (inFlight.get(lockKey) === pending) inFlight.delete(lockKey);
   });
   inFlight.set(lockKey, pending);
   return pending;
 }
+
+/**
+ * The project's shared working copy, when this task works in its project's folder:
+ * one worktree and one branch for the whole team, e.g. abralo/snake-team. It is never
+ * tidied away with a task's own folder.
+ */
+export function teamCopy(store: Store, employee: { cwd?: string; projectId?: string }) {
+  if (!employee.projectId || !employee.cwd) return null;
+  let project: { id: string; name: string; folder: string } | undefined;
+  try {
+    const row = store.one('SELECT data FROM projects WHERE id=?', employee.projectId);
+    project = row && JSON.parse(row.data);
+  } catch {
+    return null; // No projects yet.
+  }
+  if (!project?.folder || resolve(project.folder) !== resolve(employee.cwd)) return null;
+  return { key: 'project-' + project.id, branch: `abralo/${slug(project.name, 'project')}-team`, project };
+}
+
+const slug = (name: string, fallback: string) =>
+  String(name || fallback)
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32) || fallback;
 
 /** A readable branch name that says which employee and app made it. */
 export function taskBranch(employee: { name?: string }, contextKey: string) {
@@ -133,7 +173,7 @@ export async function releaseIdleTaskFolders(store: Store, employeeId?: string) 
   return result;
 }
 
-async function taskFolderOnce(store: Store, employee: any, contextKey: string) {
+async function taskFolderOnce(store: Store, employee: any, contextKey: string, teamBranch?: string) {
   if (!employee.cwd)
     return ensureDirectory(join(store.dir, 'work', employee.id, contextKey.slice(0, 16)));
   if (!existsSync(employee.cwd))
@@ -159,9 +199,12 @@ async function taskFolderOnce(store: Store, employee: any, contextKey: string) {
     return root;
   }
   const saved = store.setting('worktree.' + contextKey);
-  if (saved && existsSync(saved.path)) return realpathSync.native(saved.path);
+  if (saved && existsSync(saved.path)) {
+    if (teamBranch) await catchUp(saved.path, root);
+    return realpathSync.native(saved.path);
+  }
   const path = join(ensureDirectory(join(store.dir, 'worktrees')), contextKey.slice(0, 24));
-  let branch = taskBranch(employee, contextKey);
+  let branch = teamBranch || taskBranch(employee, contextKey);
   // Branches made before the readable names stay in use until they are tidied.
   const legacyBranch = 'codex/workspace-' + contextKey.slice(0, 16);
   const remember = (worktreePath: string) => {
@@ -232,6 +275,20 @@ async function taskFolderOnce(store: Store, employee: any, contextKey: string) {
   }
   return remember(path);
 }
+/**
+ * Bring the team's copy up to the person's latest commit when nothing would be lost:
+ * only a clean copy whose branch is behind, never a merge or anything forced.
+ */
+async function catchUp(copy: string, source: string) {
+  try {
+    if ((await git(copy, 'status', '--porcelain')).stdout.trim()) return;
+    const head = (await git(source, 'rev-parse', 'HEAD')).stdout.trim();
+    await git(copy, 'merge', '--ff-only', '--quiet', head);
+  } catch {
+    // Diverged, or busy: the team carries on from where it is.
+  }
+}
+
 export function checkpoint(
   store: Store,
   contextKey: string,

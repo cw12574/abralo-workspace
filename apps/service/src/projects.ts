@@ -1,5 +1,5 @@
-import { readdirSync } from 'node:fs';
-import { basename } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { EmployeeInput, Harness, type Employee } from '../../../packages/contracts/src/index.js';
 import {
@@ -11,7 +11,7 @@ import {
 import { ApiError, type Store, now, uid } from './store.js';
 import { parseFolder, parseRepo, type WorkspaceAccess } from './workspace-access.js';
 import { GitHubRepos } from './github-repos.js';
-import { downloadDestination, findLocalCopy, githubRepoOf } from './project-sources.js';
+import { downloadDestination, findLocalCopy, githubRepoOf, newProjectFolder, projectsHome } from './project-sources.js';
 
 // A project is a small team of agents sharing one folder and one set of notes.
 // Each agent belongs to at most one project; agents outside projects are unchanged.
@@ -124,7 +124,7 @@ export function nameFrom(input: string) {
   return (raw.charAt(0).toUpperCase() + raw.slice(1)).slice(0, 60) || 'New project';
 }
 
-export function suggestProject(source: z.infer<typeof ProjectSource>) {
+export function suggestProject(source: z.infer<typeof ProjectSource>, workspaceDir?: string) {
   if (source.type === 'folder') {
     const folder = parseFolder(source.path);
     const kind = folderKind(folder.path);
@@ -147,7 +147,8 @@ export function suggestProject(source: z.infer<typeof ProjectSource>) {
       roles: suggestedRoles[kind],
     };
   }
-  return { name: '', kind: 'idea' as const, roles: suggestedRoles.idea };
+  // From scratch: the team's new folder goes in the Projects folder, named after the project.
+  return { name: '', kind: 'idea' as const, roles: suggestedRoles.idea, projectsHome: projectsHome(undefined, workspaceDir) };
 }
 
 /** Put an agent on a project (or take it off with null). Its folder follows the project. */
@@ -199,6 +200,14 @@ export async function createProject(
   if (input.source.type === 'folder') {
     folder = parseFolder(input.source.path).path;
     repo = githubRepoOf(folder);
+  }
+  if (input.source.type === 'none') {
+    // From scratch still means one folder the whole team shares, and that the
+    // person can open themselves; never a private scratch folder per agent.
+    const fresh = newProjectFolder(input.name, undefined, store.dir);
+    if (!fresh) throw new ApiError(409, `There is no free folder for ${input.name} in your Projects folder.`);
+    mkdirSync(fresh, { recursive: true });
+    folder = fresh;
   }
   if (input.source.type === 'repo') {
     const parsed = parseRepo(input.source.name);
@@ -290,6 +299,44 @@ export function projectGuidance(store: Store, employee: Employee & { projectId?:
   return lines.filter(Boolean).join('\n');
 }
 
+/**
+ * Projects started from scratch before they had a folder of their own: give each one
+ * its folder in the Projects folder, put its agents in it, and bring along what they
+ * had written in their private scratch folders, without overwriting anything.
+ */
+export function giveProjectsAFolder(store: Store) {
+  if (store.setting('migration.project-folders')) return;
+  for (const row of table(store).all('SELECT data FROM projects')) {
+    const project = JSON.parse(row.data) as Project;
+    if (project.folder) continue;
+    const agents = store
+      .all('SELECT id,data FROM employees WHERE owner_id=?', project.ownerId)
+      .map((r) => ({ id: r.id, ...JSON.parse(r.data) }))
+      .filter((e) => e.projectId === project.id);
+    const folder = newProjectFolder(project.name, undefined, store.dir);
+    if (!folder) continue;
+    try {
+      mkdirSync(folder, { recursive: true });
+      for (const agent of agents) {
+        const scratch = join(store.dir, 'work', agent.id);
+        if (agent.cwd || !existsSync(scratch)) continue;
+        for (const context of readdirSync(scratch))
+          cpSync(join(scratch, context), folder, { recursive: true, force: false, errorOnExist: false });
+      }
+    } catch (error) {
+      console.error(`Could not give ${project.name} a folder:`, error);
+      continue;
+    }
+    saveProject(store, { ...project, folder });
+    for (const agent of agents) {
+      if (agent.cwd) continue;
+      // The saved record is the whole employee, id included.
+      store.run('UPDATE employees SET data=? WHERE id=?', JSON.stringify({ ...agent, cwd: folder, folderFromProject: true }), agent.id);
+    }
+  }
+  store.set('migration.project-folders', true);
+}
+
 export function registerProjectRoutes(
   app: any,
   store: Store,
@@ -301,6 +348,11 @@ export function registerProjectRoutes(
     github?: GitHubRepos;
   },
 ) {
+  try {
+    giveProjectsAFolder(store);
+  } catch (error) {
+    console.error('Could not give projects their folders:', error);
+  }
   const github = deps.github || new GitHubRepos();
   // Only the owner: the list comes from this computer's own GitHub sign-in.
   app.get('/api/github/repos', async (req: any) => {
@@ -310,7 +362,7 @@ export function registerProjectRoutes(
   app.post('/api/projects/suggest', async (req: any) => {
     deps.owner(req);
     const source = ProjectSource.parse(req.body?.source);
-    const suggestion = suggestProject(source);
+    const suggestion = suggestProject(source, store.dir);
     // A typed repository is checked now, not after the team is chosen. One picked from the
     // list is already known, and one already on this computer needs no download.
     if (source.type === 'repo' && !('local' in suggestion && suggestion.local) && !github.knows(source.name))

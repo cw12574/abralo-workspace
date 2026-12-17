@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parseRepo } from './workspace-access.js';
 
 // A developer's project is usually both a folder on their computer and a GitHub
@@ -146,9 +146,37 @@ export function findLocalCopy(repoName: string, places = usualPlaces()): string 
   return null;
 }
 
-/** The folder new downloads go in: one the person can see and open themselves. */
-export function projectsHome(home = homedir()) {
+/** The folder new downloads and new projects go in: one the person can see and open themselves. */
+function insideTemp(path: string) {
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  const rel = relative(real(tmpdir()), real(path));
+  return !!rel && !rel.startsWith('..') && !isAbsolute(rel);
+}
+export function projectsHome(home = homedir(), workspaceDir?: string) {
+  if (home !== homedir()) return join(home, 'Projects');
+  if (process.env.WORKSPACE_PROJECTS_DIR) return process.env.WORKSPACE_PROJECTS_DIR;
+  // A throwaway workspace (tests, previews) keeps its projects beside it, never in ~/Projects.
+  if (workspaceDir && insideTemp(workspaceDir)) return join(workspaceDir, 'Projects');
+  // Tests never make folders in the person's real Projects folder.
+  if (process.env.VITEST) return (process.env.WORKSPACE_PROJECTS_DIR = mkdtempSync(join(tmpdir(), 'abralo-test-projects-')));
   return join(home, 'Projects');
+}
+
+/** A free folder for a project started from scratch, e.g. ~/Projects/Snake Game. Not created yet. */
+export function newProjectFolder(name: string, home = homedir(), workspaceDir?: string) {
+  const safe = name.replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ').replace(/[. ]+$/, '').replace(/\s+/g, ' ').trim() || 'New project';
+  const base = projectsHome(home, workspaceDir);
+  for (let n = 1; n < 100; n++) {
+    const candidate = join(base, n === 1 ? safe : `${safe} ${n}`);
+    if (!existsSync(candidate)) return candidate;
+  }
+  return null;
 }
 
 /** A free folder for a fresh copy of a repository: Projects/name, or name 2, name 3… */
