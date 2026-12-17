@@ -244,7 +244,8 @@ it('gives a team in a Git project one shared copy, apart from the person’s own
   git('commit', '-q', '-m', 'Start');
   const { s, api, people, scripts, runs, say, settle } = await team({ type: 'folder', path: repo });
   scripts.Manager = managerScript(people);
-  scripts.Designer = writes('SPEC.md', 'SPEC READY');
+  scripts.Designer = async (input) =>
+    input.prompt.includes('Check the finished game') ? 'CHECKED' : writes('SPEC.md', 'SPEC READY')(input, null as any);
   scripts.Engineer = async (input) => {
     // The Designer's spec isn't committed, yet the Engineer can read it.
     expect(existsSync(join(input.employee.cwd, 'SPEC.md'))).toBe(true);
@@ -253,6 +254,7 @@ it('gives a team in a Git project one shared copy, apart from the person’s own
   scripts.Writer = async () => 'DOCS READY';
   await say(people.Manager, 'Build me a snake game');
   await settle();
+  expect(runs).toHaveLength(9);
   const folders = new Set(runs.map((r) => r.cwd));
   expect(folders.size).toBe(1);
   const [copy] = folders;
