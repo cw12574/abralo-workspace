@@ -1,4 +1,4 @@
-# Unreleased
+# Abralo 1.1.3
 
 ## New
 - **A project's team shares one folder.** A project started from scratch now gets its own folder in your Projects folder, shown before you create it, and every employee on the team works there. In a Git project the team shares one working copy on its own branch, so the Engineer can read what the Designer just wrote. Your own folder and uncommitted changes are still left alone, and invited teammates' tasks in a Git project keep a separate copy.
@@ -9,6 +9,10 @@
 - **Employees can hand work back** to someone who already helped with the same request. One request can be handed on at most 24 times, and then the employee checks with you.
 - **Asking for news gets a real answer.** Employees can now look up whether handed-out work is waiting, under way, stopped or back.
 - **Signing in to services that show their tools to anyone**, such as Product Hunt, now opens the sign-in page instead of saying a sign-in had expired. A rejected API key asks for a new key.
+- **Abralo on a Mac could stop** when a network connection was cut off just as it opened. This was a fault in Node.js, which Abralo is built on, and is fixed in the version now included.
+
+## Updated
+- Node.js 24.24.0, with its latest security fixes, and Fastify 5.12.10.
 
 # Abralo 1.1.2
 

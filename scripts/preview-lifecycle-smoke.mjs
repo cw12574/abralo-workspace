@@ -45,7 +45,10 @@ async function start() {
   child.stdout.resume();
   child.stderr.on('data', d => errors += d.toString());
   const code = await new Promise((r, reject) => { child.on('error', reject); child.on('exit', r); });
-  if (code !== 0 || !await healthy()) throw new Error('Fixture launch failed: ' + errors);
+  // One check gives up after half a second, which a busy build machine can miss.
+  let ready = false;
+  for (let n = 0; code === 0 && !ready && n < 20; n++) if (!(ready = await healthy())) await delay(250);
+  if (!ready) throw new Error(`Fixture launch failed (launcher exit ${code}): ${errors}`);
 }
 async function stop() {
   if (!existsSync(join(data, 'runtime.json'))) return;

@@ -12,7 +12,7 @@ For a substantial change, open an issue first so its scope can be discussed. Kee
 
 ## Run checks
 
-Use Node.js 24.16.x and pnpm 10.33.4. From a clean checkout:
+Use Node.js 24.24.x and pnpm 10.33.4. From a clean checkout:
 
 ```sh
 pnpm install --frozen-lockfile
