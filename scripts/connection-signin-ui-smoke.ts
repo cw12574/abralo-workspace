@@ -154,8 +154,18 @@ try {
   }
   const [direct] = await Promise.all([context.waitForEvent('page'), link.click()]);
   await direct.waitForURL(`${provider}/**`);
+  const finished = new URL((await direct.locator('#allow').getAttribute('href'))!);
   await direct.locator('#allow').click();
   await expect(card).toHaveCount(0);
+
+  // 5. The finished page loaded again: something to read, and it stays open.
+  const reloaded = await context.newPage();
+  await reloaded.goto(finished.href);
+  await expect(reloaded.getByRole('heading')).toHaveText('This sign-in page is no longer active.');
+  await reloaded.waitForTimeout(1500);
+  expect(reloaded.isClosed()).toBe(false);
+  await reloaded.setViewportSize({ width: 520, height: 720 });
+  await reloaded.screenshot({ path: 'evidence/connection-signin-reloaded.png' });
   expect(errors).toEqual([]);
   console.log(
     'Connection sign-in: one click opens provider with no opener; success and cancel windows close themselves and the card settles live; closed window offers Try again; blocked popup shows one direct link; desktop/mobile light/dark.',

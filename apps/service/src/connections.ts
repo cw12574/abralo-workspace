@@ -1,6 +1,11 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import {
+  auth,
+  extractWWWAuthenticateParams,
+  UnauthorizedError,
+  type OAuthClientProvider,
+} from '@modelcontextprotocol/sdk/client/auth.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { Store, ApiError, hash, uid, now } from './store.js';
 import { ConnectionActions } from './connection-actions.js';
@@ -39,7 +44,22 @@ export type WaitingRun = {
 export function rejectedSignIn(error: any) {
   return (
     error instanceof UnauthorizedError ||
+    // The status is the reliable part; the text is whatever the service chose to send.
+    error?.code === 401 ||
     /401|unauthori[sz]ed|invalid_token/i.test(String(error?.message || ''))
+  );
+}
+
+/**
+ * Some services list their tools to anyone and only ask for a sign-in on private ones.
+ * They mark those tools, so Abralo can ask before the first refusal.
+ */
+export function toolNeedsSignIn(tool: any) {
+  const schemes = tool?.securitySchemes ?? tool?._meta?.securitySchemes;
+  return (
+    Array.isArray(schemes) &&
+    schemes.some((s: any) => s?.type === 'oauth2') &&
+    !schemes.some((s: any) => s?.type === 'noauth')
   );
 }
 
@@ -658,6 +678,36 @@ export class ConnectionBroker {
     };
     return p;
   }
+  /** Keep what the provider asked for when it refused, so the sign-in link requests the same access. */
+  private async rememberChallenge(id: string, response: Response) {
+    const { scope, resourceMetadataUrl } = extractWWWAuthenticateParams(response);
+    if (!scope && !resourceMetadataUrl) return;
+    const vault = await this.storage();
+    vault.set(id, { ...vault.get(id), challenge: { scope, resourceMetadataUrl: resourceMetadataUrl?.href } });
+  }
+  /** Where and how to sign in, as the provider last described it. */
+  private async authRequest(id: string, url: string) {
+    const { challenge } = (await this.storage()).get(id);
+    return {
+      serverUrl: url,
+      scope: challenge?.scope,
+      resourceMetadataUrl: challenge?.resourceMetadataUrl
+        ? new URL(challenge.resourceMetadataUrl)
+        : undefined,
+    };
+  }
+  /** Call a tool, treating a refusal inside the result the same as a refused request. */
+  private async callTool(id: string, client: Client, name: string, args: any) {
+    const result: any = await client.callTool({ name, arguments: args });
+    const challenge = result?.isError && result._meta?.['mcp/www_authenticate'];
+    if (!challenge) return result;
+    const header = Array.isArray(challenge) ? challenge[0] : challenge;
+    await this.rememberChallenge(
+      id,
+      new Response(null, { headers: { 'WWW-Authenticate': String(header) } }),
+    ).catch(() => {});
+    throw new UnauthorizedError();
+  }
   async connect(id: string, ownerId: string, code?: string) {
     const c = this.store.one('SELECT * FROM connections WHERE id=? AND owner_id=?', id, ownerId);
     if (!c) throw new ApiError(404, 'Connection unavailable');
@@ -715,8 +765,11 @@ export class ConnectionBroker {
     }
     const recipe = this.server(c);
     if (!recipe) throw new ApiError(400, 'This connection has no usable server address.');
-    const saved = (await this.storage()).get(id);
+    const credentials = await this.storage();
+    const saved = credentials.get(id);
     const apiKey: string | undefined = saved.apiKey;
+    // A link left from an earlier attempt has expired; only one made now may be offered.
+    if (saved.authorizationUrl) credentials.set(id, { ...saved, authorizationUrl: undefined });
     // Explicit API-key servers skip OAuth; otherwise sign-in is discovered from the server.
     if (!apiKey && recipe.auth === 'api_key')
       return this.needsApiKey(c, recipe, `${recipe.label} connects with an API key.`);
@@ -725,7 +778,18 @@ export class ConnectionBroker {
         new URL(recipe.url),
         apiKey
           ? { requestInit: { headers: { Authorization: `Bearer ${apiKey}` } } }
-          : { authProvider: await this.provider(id) },
+          : {
+              authProvider: await this.provider(id),
+              fetch: async (url, init) => {
+                const response = await fetch(url, init);
+                if (
+                  [401, 403].includes(response.status) &&
+                  new URL(String(url)).href === new URL(recipe.url).href
+                )
+                  await this.rememberChallenge(id, response).catch(() => {});
+                return response;
+              },
+            },
       );
     try {
       // A service that never answers must not leave the card spinning.
@@ -736,7 +800,13 @@ export class ConnectionBroker {
             setTimeout(() => reject(new Error('The service did not respond in time.')), 45000).unref(),
           ),
         ]);
-      if (code) await limit(transport.finishAuth(code));
+      if (code)
+        await limit(
+          auth(await this.provider(id), {
+            ...(await this.authRequest(id, recipe.url)),
+            authorizationCode: code,
+          }),
+        );
       await limit(client.connect(transport));
       const tools: { tools: any[] } = { tools: [] };
       const cursors = new Set<string>();
@@ -772,6 +842,24 @@ export class ConnectionBroker {
         identityFromResult(account) ||
         identityFromResult(whoResult) ||
         identityFromTokens(vault.get(id).tokens);
+      // Listing tools proves nothing when the service lets anyone do it. Without a sign-in,
+      // ask for one now if its private tools need it. A connection already in use for public
+      // tools stays ready until a private one is refused.
+      if (!apiKey && !vault.get(id).tokens && c.state !== 'ready') {
+        // Checking the account name above may already have been refused, leaving a link.
+        if (vault.get(id).authorizationUrl) throw new UnauthorizedError();
+        const refused = !!data.expired;
+        if (refused || tools.tools.some(toolNeedsSignIn)) {
+          const link = await limit(
+            auth(await this.provider(id), await this.authRequest(id, recipe.url)),
+          ).catch((error) => {
+            // No sign-in on offer: public tools are still worth having.
+            if (refused || tools.tools.every(toolNeedsSignIn)) throw error;
+            return null;
+          });
+          if (link === 'REDIRECT') throw new UnauthorizedError();
+        }
+      }
       if (identity) data.identity = identity;
       delete data.lastError;
       const twin =
@@ -826,7 +914,8 @@ export class ConnectionBroker {
       );
       this.announceReady(c);
       await this.resumeAfterSignIn(this.store.one('SELECT * FROM connections WHERE id=?', id) || c);
-      await this.resumeWaitingTask(c);
+      // A task stopped by a refused sign-in was resumed just above.
+      if (!data.expired) await this.resumeWaitingTask(c);
       return { message: 'Connected and verified.', state: 'ready' };
     } catch (e: any) {
       await client.close().catch(() => {});
@@ -839,7 +928,7 @@ export class ConnectionBroker {
           message: 'Sign in with the provider and choose the account and access you want to grant.',
         };
       }
-      if (apiKey && /401|403|unauthori[sz]ed|forbidden/i.test(String(e?.message))) {
+      if (apiKey && (rejectedSignIn(e) || e?.code === 403 || /403|forbidden/i.test(String(e?.message)))) {
         // Never keep a key the service rejected.
         vault.set(id, { ...saved, apiKey: undefined });
         return this.needsApiKey(c, recipe, `${recipe.label} did not accept that API key. Check it and try again.`);
@@ -911,24 +1000,29 @@ export class ConnectionBroker {
     this.access(id, employeeId, ownerId, name);
     const client = this.clients.get(id);
     if (!client) throw new ApiError(409, 'Sign-in needs to be completed.');
+    // Read before calling: a refusal can clear the stored sign-in or key.
+    const held = (await this.storage()).get(id);
+    const refused = held.apiKey ? 'key' : held.tokens ? 'sign-in' : 'first';
     try {
-      return await client.callTool({ name, arguments: args });
+      return await this.callTool(id, client, name, args);
     } catch (error: any) {
       // The provider rejected the sign-in before running anything, so one quiet retry is
       // safe for writes too: reconnecting refreshes the token when the provider allows it.
       if (rejectedSignIn(error)) {
+        // Never signed in: reconnecting would only look ready again, so ask straight away.
+        if (refused === 'first') throw await this.signInExpired(id, run, false, refused);
         this.clients.delete(id);
         await client.close().catch(() => {});
         const outcome = await this.ensure(id, ownerId).catch(() => null);
         const fresh = this.clients.get(id);
         if (outcome?.state === 'ready' && fresh) {
           try {
-            return await fresh.callTool({ name, arguments: args });
+            return await this.callTool(id, fresh, name, args);
           } catch (again: any) {
             if (!rejectedSignIn(again)) throw again;
           }
         }
-        throw await this.signInExpired(id, run);
+        throw await this.signInExpired(id, run, false, refused);
       }
       // Only reads are eligible for one transport recovery. Never retry a dispatched write.
       if (!read || !/closed|session|fetch failed|ECONNRESET/i.test(String(error?.message)))
@@ -940,28 +1034,35 @@ export class ConnectionBroker {
       const recovered = this.clients.get(id);
       if (!recovered)
         throw new ApiError(409, 'Sign-in needs to be completed on the existing connection card.');
-      return recovered.callTool({ name, arguments: args });
+      return this.callTool(id, recovered, name, args);
     }
   }
   /**
-   * A connection whose sign-in the provider no longer accepts. Show one sign-in card
-   * where the work is waiting, keep every waiting task, and resume them after sign-in.
+   * A connection whose sign-in or key the provider no longer accepts, or that never had one
+   * (`first`). Show one card where the work is waiting, keep every waiting task, and resume
+   * them after sign-in.
    * Returns the error the agent sees.
    */
-  async signInExpired(id: string, run?: WaitingRun, joining = false) {
+  async signInExpired(
+    id: string,
+    run?: WaitingRun,
+    joining = false,
+    refused: 'key' | 'sign-in' | 'first' = 'sign-in',
+  ) {
     const c = this.store.one('SELECT * FROM connections WHERE id=?', id);
     const vault = await this.storage();
     const saved = vault.get(id) || {};
-    const usesKey = !!saved.apiKey;
     // Never keep credentials the provider rejected. The app registration is kept.
-    vault.set(id, { ...saved, tokens: undefined, apiKey: undefined });
+    vault.set(id, { ...saved, tokens: undefined, apiKey: undefined, authorizationUrl: undefined });
     await this.clients.get(id)?.close().catch(() => {});
     this.clients.delete(id);
     const data = JSON.parse(c.data);
     const waiting: WaitingRun[] = [...(data.waiting || [])];
     if (run && !waiting.some((w) => w.runId === run.runId)) waiting.push(run);
     Object.assign(data, {
-      expired: joining ? data.expired : usesKey ? 'key' : 'sign-in',
+      expired: joining ? data.expired : refused,
+      // One task can be stopped more than once; each stop earns its own resume.
+      expiredRound: joining ? data.expiredRound : uid(),
       waiting,
       ...(run && !joining
         ? {
@@ -984,7 +1085,9 @@ export class ConnectionBroker {
       409,
       data.expired === 'key'
         ? `${service} rejected its saved API key, so nothing was sent. The human now has a card to enter a new key. Stop here and do not retry; this task resumes automatically once the key is replaced.`
-        : `The ${service} sign-in has expired, so nothing was sent. The human now has a Sign in again card. Stop here and do not retry or reconnect; this task resumes automatically after they sign in.`,
+        : data.expired === 'first'
+          ? `${service} needs the human to sign in before this can be used, so nothing was sent. The human now has a Sign in card. Stop here and do not retry or reconnect; this task resumes automatically after they sign in.`
+          : `The ${service} sign-in has expired, so nothing was sent. The human now has a Sign in again card. Stop here and do not retry or reconnect; this task resumes automatically after they sign in.`,
     );
   }
   /** Services the human chose never to allow, newest first. */
@@ -1056,7 +1159,10 @@ export class ConnectionBroker {
     const data = JSON.parse(c.data);
     if (!data.expired) return;
     const waiting: WaitingRun[] = data.waiting || [];
+    const first = data.expired === 'first';
+    const round = data.expiredRound;
     delete data.expired;
+    delete data.expiredRound;
     delete data.waiting;
     this.store.run('UPDATE connections SET data=? WHERE id=?', JSON.stringify(data), c.id);
     for (const w of waiting)
@@ -1065,10 +1171,10 @@ export class ConnectionBroker {
         {
           ...w,
           service: this.accountName(c),
-          continuation: `${this.accountName(c)} is signed in again. Continue the existing request from where it stopped, using connectionId ${c.id}. Do not repeat completed work.`,
+          continuation: `${this.accountName(c)} is signed in${first ? '' : ' again'}. Continue the existing request from where it stopped, using connectionId ${c.id}. Do not repeat completed work.`,
         },
-        // Same key as the original sign-in continuation, so a task is never resumed twice.
-        c.id,
+        // One resume per stop, however many times sign-in is completed.
+        round ? c.id + '.' + round : c.id,
       ).catch(() => {});
   }
   async close() {
@@ -1373,15 +1479,24 @@ export function registerConnectionRoutes(app: any, broker: ConnectionBroker) {
   });
   app.get('/oauth/callback/:id', async (req: any, reply: any) => {
     const c = s.one('SELECT * FROM connections WHERE id=?', req.params.id);
-    if (!c) throw new ApiError(404, 'Unknown connection');
+    // The person is looking at this address in a browser, so every outcome is a page to read.
+    const problem = (status: number, title: string, message: string) =>
+      signInPage(reply.code(status), title, message, false);
+    if (!c)
+      return problem(404, 'Connection not found', 'It may have been removed. Return to Abralo and connect again.');
     const vault = await broker.storage(),
       data = vault.get(c.id);
     if (
-      !req.query.state ||
+      typeof req.query.state !== 'string' ||
       data.attempt?.expires < Date.now() ||
       hash(req.query.state) !== data.attempt?.stateHash
     )
-      throw new ApiError(403, 'This sign-in request expired.');
+      // Reloading a finished sign-in lands here too, so this must not say that it failed.
+      return problem(
+        403,
+        'This sign-in page is no longer active',
+        'It was already used, or it ran out of time. Return to Abralo. If the connection still needs you, sign in from there.',
+      );
     vault.set(c.id, { ...data, attempt: undefined, authorizationUrl: undefined });
     if (req.query.error) {
       s.run("UPDATE connections SET state='failed' WHERE id=?", c.id);
@@ -1393,10 +1508,23 @@ export function registerConnectionRoutes(app: any, broker: ConnectionBroker) {
       );
       return signInPage(reply, 'Sign-in canceled', 'Return to Abralo to try again.');
     }
-    if (typeof req.query.code !== 'string') throw new ApiError(400, 'Missing authorization code');
-    const result: any = await broker.connect(c.id, c.owner_id, req.query.code);
+    if (typeof req.query.code !== 'string')
+      return problem(400, 'Sign-in not finished', 'The service did not complete it. Return to Abralo to try again.');
+    let result: any;
+    try {
+      result = await broker.connect(c.id, c.owner_id, req.query.code);
+    } catch (error: any) {
+      if (!(error instanceof ApiError)) console.error(error?.stack || error);
+      return problem(
+        error instanceof ApiError ? error.statusCode : 500,
+        'Sign-in not finished',
+        'Abralo could not check the connection. Return to Abralo to try again.',
+      );
+    }
     if (result?.state === 'duplicate')
       return signInPage(reply, 'Already connected', result.error);
+    if (result?.url || result?.requiresApiKey)
+      return signInPage(reply, 'Sign-in not finished', 'Return to Abralo to try again.');
     return signInPage(reply, 'Connected', 'You can return to Abralo.');
   });
   app.addHook('onClose', async () => broker.close());
@@ -1408,7 +1536,8 @@ const closeScript = 'setTimeout(function(){window.close()},600)';
 const closeHash = createHash('sha256').update(closeScript).digest('base64');
 const escapeHtml = (v: string) =>
   v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-function signInPage(reply: any, title: string, message: string) {
+/** Closes itself when the sign-in is settled; a problem stays open to be read. */
+function signInPage(reply: any, title: string, message: string, closes = true) {
   title = escapeHtml(title);
   message = escapeHtml(message);
   return reply
@@ -1418,6 +1547,6 @@ function signInPage(reply: any, title: string, message: string) {
       `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${closeHash}'`,
     )
     .send(
-      `<!doctype html><title>${title}</title><body style="font:16px system-ui;padding:48px;background:#fcfbf8;color:#252a30"><h1>${title}.</h1><p>${message}</p><script>${closeScript}</script></body>`,
+      `<!doctype html><title>${title}</title><body style="font:16px system-ui;padding:48px;background:#fcfbf8;color:#252a30"><h1>${title}.</h1><p>${message}</p>${closes ? `<script>${closeScript}</script>` : ''}</body>`,
     );
 }

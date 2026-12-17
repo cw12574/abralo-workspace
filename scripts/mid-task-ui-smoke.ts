@@ -72,6 +72,16 @@ await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; })
 await page.screenshot({ path: 'evidence/expired-signin-light.png' });
 await page.setViewportSize({ width: 390, height: 844 });
 await page.screenshot({ path: 'evidence/expired-signin-phone.png' });
+// Nobody had signed in yet: the card must not claim that a sign-in expired.
+store.run('UPDATE connections SET data=? WHERE id=?',
+  JSON.stringify({ expired: 'first', conversationId: agent.dmId, employeeId: agent.id, employeeName: agent.name, waiting: [] }), connection);
+await page.reload();
+await page.getByText('Sign in to finish connecting Railway and Running Engineer will carry on.').waitFor();
+await expect(page.getByRole('button', { name: 'Sign in to Railway', exact: true })).toBeVisible();
+await expect(page.getByText('Sign-in expired')).toHaveCount(0);
+await page.screenshot({ path: 'evidence/first-signin-phone.png' });
+await page.setViewportSize({ width: 1280, height: 800 });
+await page.screenshot({ path: 'evidence/first-signin-light.png' });
 if (errors.length) throw new Error(errors.join('\n'));
 console.log(JSON.stringify({ status: 'passed' }));
 await browser.close();
