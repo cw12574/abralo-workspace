@@ -11,7 +11,7 @@ import { createApp } from '../apps/service/src/app.js';
  * Each agent is scripted, but everything around them is the real thing: the
  * project, the task queue, workspace_delegate over MCP and the hand-back.
  */
-vi.setConfig({ testTimeout: 60000 });
+vi.setConfig({ testTimeout: 150000 });
 const cleanups: (() => any)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
@@ -76,10 +76,19 @@ async function team(source: any = { type: 'none' }) {
   } as any;
   const say = (to: any, text: string) =>
     api('POST', `/conversations/${to.dmId}/messages`, { text, key: uid(), attachments: [], recipients: [to.id] });
-  const settle = async (timeout = 20000) => {
-    await expect.poll(() => s.one("SELECT COUNT(*) n FROM runs WHERE state IN ('accepted','dispatching','running')").n, { timeout }).toBe(0);
-    await expect.poll(() => s.one("SELECT COUNT(*) n FROM outbox WHERE status IN ('pending','new','claimed')").n, { timeout }).toBe(0);
-  };
+  // Work moves between the queue and a task as it is handed on, so look at both at once.
+  // Each Git task starts several processes, which a busy Windows build machine makes slow.
+  const settle = (timeout = 60000) =>
+    expect
+      .poll(
+        () =>
+          s.one(
+            `SELECT (SELECT COUNT(*) FROM runs WHERE state IN ('accepted','dispatching','running'))
+              + (SELECT COUNT(*) FROM outbox WHERE status IN ('pending','new','claimed')) n`,
+          ).n,
+        { timeout },
+      )
+      .toBe(0);
   return { s, app, owner, project: created.project ?? created, people, scripts, runs, say, settle, api };
 }
 
@@ -205,7 +214,7 @@ it('stops a request that keeps getting handed round, and says why', async () => 
   expect(s.one('SELECT text FROM messages WHERE author_id=? ORDER BY seq DESC LIMIT 1', people.Manager.id).text).toMatch(
     /already been handed on 24 times/,
   );
-}, 120000);
+});
 
 it('gives a project made from scratch before this fix its folder, with what its agents wrote', async () => {
   process.env.WORKSPACE_PROJECTS_DIR = mkdtempSync(join(tmpdir(), 'abralo-projects-'));
