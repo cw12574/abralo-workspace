@@ -21,7 +21,7 @@ It's for founders and small teams who want AI doing real work, without losing tr
 - **Your own AI account.** Employees run on Claude Code, Codex or OpenCode, signed in with your account. You can mix them, one engine per employee.
 - **Approval for changes in connected services.** Employees can use services like Stripe, Railway and Gmail. A deploy, an email or a payment waits for you to say yes, and is never repeated by accident. Agents never see your API keys.
 - **Keeps working while you're away.** Run tasks on a schedule, watch web pages for changes, and check in from your phone. Work continues as long as your computer is on.
-- **Safe with your code.** In a Git project, each task works on its own copy of your code (a "worktree"), so your uncommitted changes are never touched. In a plain folder that isn't a Git project, the employee edits your files directly.
+- **Safe with your code.** In a Git project, employees work on a separate copy of your code (a "worktree"), so your uncommitted changes are never touched. A project team shares one copy, so each can build on what the others wrote. In a plain folder that isn't a Git project, the employee edits your files directly.
 
 The **Organization** page is a live map of who is working on what, which employee handed work to which, and what's waiting for you. You can follow any piece of work from start to finish, or replay what happened while you were away.
 

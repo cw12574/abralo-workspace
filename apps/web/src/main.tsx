@@ -70,6 +70,7 @@ import {
   ProjectMark,
   ProjectTitle,
   ProjectView,
+  NewFolderLine,
   SourcePicker,
   TeamPicker,
   startingHarness,
@@ -2057,6 +2058,9 @@ function Onboarding({
                         }}
                       />
                     </label>
+                    {source.type === 'none' && (
+                      <NewFolderLine suggestion={suggestion} name={projectName} onSource={setSource} fail={fail} />
+                    )}
                     {suggestion && (
                       <div className="ui-field">
                         <span>Team</span>

@@ -31,6 +31,8 @@ type Suggestion = {
   local?: string;
   /** Where a fresh copy will go when there isn't one. */
   destination?: string;
+  /** Where a project started from scratch gets its folder. */
+  projectsHome?: string;
   kind: ProjectKind;
   roles: { id: string; on: boolean }[];
 };
@@ -250,6 +252,54 @@ export function SourcePicker({
   );
 }
 
+/**
+ * Starting from scratch still gives the team one folder, which the person can see:
+ * named here, with a way to use a folder of their own instead.
+ */
+export function NewFolderLine({
+  suggestion,
+  name,
+  onSource,
+  fail,
+}: {
+  suggestion: Suggestion | null;
+  name: string;
+  onSource: (source: Source) => void;
+  fail: (message: string) => void;
+}) {
+  const [picking, setPicking] = useState(false);
+  if (!suggestion?.projectsHome) return null;
+  const home = suggestion.projectsHome;
+  const sep = home.includes('\\') ? '\\' : '/';
+  const folder = home + sep + (name.trim().replace(/[<>:"/\\|?*]+/g, ' ').trim() || '…');
+  return (
+    <p className="source-detail">
+      <ProjectGlyph seed={1} size={13} />
+      <span title={folder}>
+        The team will share a new folder, <strong>{folder}</strong>
+      </span>
+      <button
+        type="button"
+        className="quiet-button"
+        disabled={picking}
+        onClick={async () => {
+          setPicking(true);
+          try {
+            const picked = await api('/folders/pick', {});
+            if (!picked.cancelled && picked.path) onSource({ type: 'folder', path: picked.path });
+          } catch (e: any) {
+            fail(e.message);
+          } finally {
+            setPicking(false);
+          }
+        }}
+      >
+        {picking ? 'Choosing…' : 'Change'}
+      </button>
+    </p>
+  );
+}
+
 /** Asks the service what kind of folder this is, so the right roles start ticked. */
 export function useSuggestion(source: Source | null) {
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
@@ -435,11 +485,12 @@ export function NewProject({
                 {duplicate && <span className="caption">You already have a project with this name.</span>}
               </label>
             )}
+            {source?.type === 'none' && <NewFolderLine suggestion={suggestion} name={name} onSource={setSource} fail={setError} />}
           </div>
         ) : (
           <div className="ui-stack">
             <p className="dialog-lede">
-              Who’s on the {name.trim()} team? Each agent starts with the {source?.type === 'none' ? 'project notes' : 'folder and the project notes'}.
+              Who’s on the {name.trim()} team? Each agent starts with the folder and the project notes.
             </p>
             <TeamPicker name={name} roles={roles} onRoles={setRoles} movable={movable} move={move} onMove={setMove} />
             <p className="caption">

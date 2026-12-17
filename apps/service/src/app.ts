@@ -1502,7 +1502,7 @@ if ($selected) { [Console]::WriteLine($selected) }
           supervisor.active.has(run.id) &&
           store.one('SELECT message_id FROM runs WHERE id=?', run.id)?.message_id !== m.id
         )
-          supervisor.cancel(user(req).id, run.id);
+          supervisor.cancel(user(req).id, run.id, 'superseded');
     }
     queueMicrotask(() => void supervisor.dispatch());
     return m;
