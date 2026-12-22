@@ -5,7 +5,7 @@
 [![Build](https://github.com/cw12574/abralo-workspace/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/cw12574/abralo-workspace/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/cw12574/abralo-workspace)](https://github.com/cw12574/abralo-workspace/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[![Message Chris on Pippin](https://pippin.chat/@chris/badge.svg)](https://pippin.chat/@chris?s=badge)
+[![Message Chris on Pippin](https://pippin.chat/@chris/badge.svg)](https://pippin.chat/@chris?s=badge&repo=cw12574/abralo-workspace)
 
 Abralo is a free, open-source app that gives you a team of AI employees. Each one has a name, a job and its own conversation. They do real work on your projects, using the AI coding agents you already have: Claude Code, Codex or OpenCode.
 
