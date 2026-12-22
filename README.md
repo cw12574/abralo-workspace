@@ -31,7 +31,7 @@ The **Organization** page is a live map of who is working on what, which employe
 
 ### 1. Download and install
 
-You need Windows 10 or 11, a Mac or Linux, about 2 GB of free space, and an account for Claude Code, Codex (a ChatGPT account) or OpenCode.
+You need Windows 10 or 11, a Mac or Linux, about 3.5 GB of free space while installing (Abralo itself takes about 1.4 GB), and an account for Claude Code, Codex (a ChatGPT account) or OpenCode.
 
 Download the file for your computer from the [latest release](https://github.com/cw12574/abralo-workspace/releases/latest), unpack it into a new folder, open a terminal in that folder and run the install command:
 

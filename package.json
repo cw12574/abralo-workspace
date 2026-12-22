@@ -89,6 +89,7 @@
     "docs/preview",
     "scripts/restore.mjs",
     "scripts/install-posix.mjs",
+    "scripts/prune-versions.mjs",
     "LICENSE"
   ]
 }

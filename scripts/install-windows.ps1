@@ -11,6 +11,8 @@ foreach($required in @('dist','node_modules','scripts','runtime\node.exe','packa
   if(!(Test-Path -LiteralPath (Join-Path $source $required))){throw "Incomplete package: $required"}
 }
 $installRoot=Join-Path $env:LOCALAPPDATA 'Programs\AgentWorkspace'
+$currentFile=Join-Path $installRoot 'current.txt'
+$previous=if(Test-Path -LiteralPath $currentFile){(Get-Content -LiteralPath $currentFile -Raw).Trim()}else{''}
 $target=Join-Path $installRoot ('versions\'+(Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $target -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $source 'dist') -Destination $target -Recurse
@@ -61,10 +63,16 @@ if($StartOnLogin){
   $startupShortcut.Description='Start Abralo when you sign in'
   $startupShortcut.Save()
 }
-Set-Content -LiteralPath (Join-Path $installRoot 'current.txt') -Value $target
+Set-Content -LiteralPath $currentFile -Value $target
 Write-Output "Installed: $target"
 # If an older Abralo is running, switch it to this version now; otherwise start nothing.
 try {
   & $nodePath $launcher --background --if-running
   if($LASTEXITCODE -ne 0){ Write-Output 'Abralo was running and could not switch to this version. Restart your computer, then open Abralo.' }
 } catch { Write-Output 'Abralo was running and could not switch to this version. Restart your computer, then open Abralo.' }
+# Keep this version and the one before it, so each update doesn't leave another 1.4 GB behind.
+try {
+  $pruneArguments=@((Join-Path $target 'scripts\prune-versions.mjs'),$installRoot,$target)
+  if($previous){ $pruneArguments+=$previous }
+  & $nodePath @pruneArguments
+} catch { Write-Output 'Older versions were kept; they can be removed safely later.' }

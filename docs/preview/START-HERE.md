@@ -6,7 +6,7 @@ Abralo runs on your own computer. Your conversations and files stay on your mach
 
 - Windows 10 or 11 (x64), macOS on Apple silicon or Intel, or Linux (x64).
 - An account for at least one agent: **Codex** (a ChatGPT account), **Claude Code** (a Claude account) or **OpenCode** (works with a range of providers).
-- About 2 GB of free disk space.
+- About 3.5 GB of free disk space while installing. Afterwards Abralo takes about 1.4 GB, or about 2.8 GB once you've updated, because it keeps the previous version so you can go back. Older versions are removed automatically.
 
 ## Install
 
