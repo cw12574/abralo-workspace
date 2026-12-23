@@ -55,7 +55,11 @@ export function EmployeeList({
   // shows it instantly while the saved order loads, and seeds the workspace once.
   const adopt = (ids: unknown) => {
     if (!Array.isArray(ids) || gesture.current) return;
-    setSaved(reconcileEmployeeOrder(employees.map((e) => e.id), ids));
+    // Keep the whole saved order. This listener was set up when the list first showed, so
+    // its copy of the agents misses anyone added since; filtering by it here dropped a new
+    // agent from the order and their row jumped back to the bottom. Each render matches
+    // the order to the agents shown now.
+    setSaved(ids.filter((id): id is string => typeof id === 'string'));
     try {
       localStorage.setItem(storageKey, JSON.stringify(ids));
     } catch {}
