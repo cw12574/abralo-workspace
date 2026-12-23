@@ -14,6 +14,7 @@ const base =
     ? join(homedir(), 'Library', 'Application Support', 'AgentWorkspaceProgram')
     : join(homedir(), '.local', 'lib', 'agent-workspace');
 const target = join(base, 'versions', String(Date.now()));
+const previous = existsSync(join(base, 'current.txt')) ? readFileSync(join(base, 'current.txt'), 'utf8').trim() : '';
 if (existsSync(target)) throw new Error('Installation already exists.');
 mkdirSync(target, { recursive: true });
 for (const name of ['dist', 'node_modules', 'scripts', 'runtime', 'package.json', 'release.json', 'README.md', 'docs'])
@@ -58,4 +59,11 @@ console.log('Installed: ' + target);
   const switched = spawnSync(node, [launcher, '--background', '--if-running'], { stdio: 'inherit' });
   if (switched.status !== 0)
     console.log('Abralo was running and could not switch to this version. Restart your computer, then open Abralo.');
+}
+// Keep this version and the one before it, so each update doesn't leave another 1.4 GB behind.
+{
+  const { spawnSync } = await import('node:child_process');
+  spawnSync(node, [join(target, 'scripts', 'prune-versions.mjs'), base, target, ...(previous ? [previous] : [])], {
+    stdio: 'inherit',
+  });
 }
