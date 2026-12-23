@@ -66,9 +66,27 @@ await expect.poll(() => store.setting('employees.order.' + owner.id, null)?.slic
 await phone.reload();
 await expect.poll(() => names(phone).then((n) => n.slice(0, 3))).toEqual(dragged);
 
+// 5. An agent added while the page is open can be dragged up, and stays where it was put
+// once the workspace echoes the new order back.
+const hopper = make('Hopper');
+await expect.poll(() => names(computer), { timeout: 10000 }).toContain('Hopper');
+const before = await names(computer);
+const all = computer.locator('.employee-row');
+const from = (await all.nth(before.indexOf('Hopper')).boundingBox())!;
+const to = (await all.nth(1).boundingBox())!;
+await computer.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+await computer.mouse.down();
+for (let i = 1; i <= 12; i++)
+  await computer.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + ((to.y - from.y) * i) / 12);
+await computer.mouse.up();
+await expect.poll(() => store.setting('employees.order.' + owner.id, null)?.indexOf(hopper.id)).toBe(1);
+await computer.waitForTimeout(1500);
+const placed = await names(computer);
+if (placed.indexOf('Hopper') !== 1) errors.push('New agent snapped back: ' + placed.join(', '));
+
 mkdirSync('evidence', { recursive: true });
 await phone.screenshot({ path: 'evidence/employee-order-phone.png' });
-console.log(JSON.stringify({ status: errors.length ? 'failed' : 'passed', dragged, errors }));
+console.log(JSON.stringify({ status: errors.length ? 'failed' : 'passed', dragged, placed, errors }));
 await browser.close();
 await app.close();
 process.exit(errors.length ? 1 : 0);
